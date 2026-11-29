@@ -4,6 +4,23 @@ All notable changes to aiCrew are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Entries before 0.11.0 were reconstructed from tags, merged pull requests and commit history.
 
+## [1.7.0] - 2026-11-29
+
+### Added
+
+- GitLab backend for the autopilot path: `Forge: github|gitlab` in `docs/WORKFLOW.md` (or detected from the `origin` remote) selects `gh` or `glab` through `scripts/lib/forge.sh`; `Quota mode: local` still works on both forges (#189)
+- GitLab merge gate: verdict notes only from project members with Developer access or higher and bound to the head SHA, pipeline must succeed, a closing issue and a complete file list are required, and the merge is pinned to the SHA through the API and re-read afterwards; fails closed (#189)
+- `autopilot.sh`, `resume.sh`, `integrated.sh`, `owner-actions.sh`, `codex-prompt.sh`, `file-overlap.sh` and the blocked-* scripts run on GitLab; the orchestrate and breakdown skills carry the `glab` equivalents (#189)
+
+### Changed
+
+- Scripts without a GitLab equivalent (board, epic-link, release notes and report, tick-status, issue-close, label-remove, backend-sync, cve-audit) exit 2 with a clear message on GitLab; `cleanup.sh` is skipped there (#189)
+
+### Behavior changes
+
+- `ci-local` grants and infrastructure classification of CI failures do not apply on GitLab: a failed pipeline always refuses the merge (#189)
+- `autopilot.sh` exits 7 when `Forge:` contradicts the remote host (#189)
+
 ## [1.6.1] - 2026-11-24
 
 ### Fixed
