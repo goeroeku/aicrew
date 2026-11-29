@@ -80,17 +80,19 @@ forge_pr_list() {   # --head <ref> --state <open|all> -> [{number,state,headRef}
     _fg_arr _fg_gh --paginate "repos/$r/pulls?per_page=100&state=$st&head=${r%%/*}:$head" | jq -e '[.[] | {number, state:(if .merged_at then "MERGED" else (.state|ascii_upcase) end), headRef:.head.ref}]'
   fi
 }
-forge_notes() {   # <n> -> [{body,author,createdAt,trusted}]; gitlab: tepercaya = bukan catatan sistem DAN penulis anggota access_level>=30
-  local k r p n m; k="$(forge_kind)" || return 1
+forge_notes() {   # <n> [issue] -> [{body,author,createdAt,updatedAt,url,trusted}] (issue: catatan isu, bukan PR/MR); gitlab: tepercaya = bukan catatan sistem DAN penulis anggota access_level>=30
+  local k r p n m seg=merge_requests pre='!'; k="$(forge_kind)" || return 1
+  [ "${2:-}" != issue ] || { seg=issues; pre='#'; }
   if [ "$k" = gitlab ]; then
     p="$(forge_pid)" && [ -n "$p" ] || return 1
-    n="$(_fg_arr _fg_gl --paginate "projects/$p/merge_requests/$1/notes?per_page=100&sort=asc&order_by=created_at")" || return 1
+    n="$(_fg_arr _fg_gl --paginate "projects/$p/$seg/$1/notes?per_page=100&sort=asc&order_by=created_at")" || return 1
     m="$(_fg_arr _fg_gl --paginate "projects/$p/members/all?per_page=100")" || return 1
-    jq -e --argjson m "$m" '($m | map(select(.access_level >= 30 and .state == "active") | .id)) as $ok
-      | [.[] | {body:(.body // ""), author:(.author.username // ""), createdAt:.created_at, trusted:((.system == false) and ((.author.id | IN($ok[])) // false))}]' <<<"$n"
+    jq -e --argjson m "$m" --arg ref "$pre$1" '($m | map(select(.access_level >= 30 and .state == "active") | .id)) as $ok
+      | [.[] | {body:(.body // ""), author:(.author.username // ""), createdAt:.created_at, updatedAt:(.updated_at // .created_at), url:($ref + " note " + (.id|tostring)),
+          trusted:((.system == false) and ((.author.id | IN($ok[])) // false))}]' <<<"$n"
   else
     r="$(forge_repo)" && [ -n "$r" ] || return 1
-    _fg_arr _fg_gh --paginate "repos/$r/issues/$1/comments?per_page=100" | jq -e '[.[] | {body:(.body // ""), author:(.user.login // ""), createdAt:.created_at,
+    _fg_arr _fg_gh --paginate "repos/$r/issues/$1/comments?per_page=100" | jq -e '[.[] | {body:(.body // ""), author:(.user.login // ""), createdAt:.created_at, updatedAt:(.updated_at // .created_at), url:(.html_url // ""),
       trusted:((.author_association // "") | IN("OWNER","MEMBER","COLLABORATOR"))}]'
   fi
 }
@@ -177,4 +179,46 @@ forge_pr_merge() {   # <pr> <sha>: merge commit biasa, hanya bila head == sha; t
     mr="$(_fg_obj _fg_gl "projects/$p/merge_requests/$1")" && jq -e --arg s "$2" '.state == "merged" and .sha == $s' <<<"$mr" >/dev/null 2>&1 \
       || { msg forge.merge_failed "$1" "$2" >&2; echo >&2; return 1; }
   else gh pr merge "$1" --merge --match-head-commit "$2" >/dev/null || { msg forge.merge_failed "$1" "$2" >&2; echo >&2; return 1; }; fi
+}
+
+# --- Bacaan tambahan untuk gerbang di gitlab (#189). Hanya gitlab: gerbang github tetap memakai jalur gh aslinya (tes gerbang lama mengunci perilakunya). Gagal baca = exit non-nol.
+_fg_gitlab_only() { [ "$(forge_kind)" = gitlab ]; }
+forge_pr_meta() {   # <mr> -> {author,createdAt,mergeCommit}
+  local p; _fg_gitlab_only && p="$(forge_pid)" && [ -n "$p" ] || return 1
+  _fg_obj _fg_gl "projects/$p/merge_requests/$1" | jq -e '{author:(.author.username // ""), createdAt:(.created_at // ""), mergeCommit:(.merge_commit_sha // "")}'
+}
+_fg_diffs() { local p; p="$(forge_pid)" && [ -n "$p" ] || return 1; _fg_arr _fg_gl --paginate "projects/$p/merge_requests/$1/diffs?per_page=100"; }
+forge_pr_files() {   # <mr> -> [{filename,previous_filename,status,additions,deletions}] seperti REST pulls/N/files; diff terpotong -> additions/deletions null (tak dianggap murni-tambah)
+  _fg_gitlab_only || return 1
+  _fg_diffs "$1" | jq -e '[.[] | ((.too_large // false) or (.collapsed // false)) as $cut | {filename:(.new_path // .old_path), previous_filename:(if .renamed_file then .old_path else null end),
+    status:(if .new_file then "added" elif .deleted_file then "removed" elif .renamed_file then "renamed" else "modified" end),
+    additions:(if $cut then null else ((.diff // "") | split("\n") | map(select(startswith("+"))) | length) end),
+    deletions:(if $cut then null else ((.diff // "") | split("\n") | map(select(startswith("-"))) | length) end)}]'
+}
+forge_pr_diff() {   # <mr> -> diff terpadu (format git) untuk baseline-scan.sh; ada diff terpotong = gagal (tak dapat dipindai penuh)
+  local d; _fg_gitlab_only || return 1; d="$(_fg_diffs "$1")" || return 1
+  jq -e 'all(.[]; ((.too_large // false) or (.collapsed // false)) | not)' <<<"$d" >/dev/null 2>&1 || return 1
+  jq -r '.[] | "diff --git a/\(.old_path) b/\(.new_path)\n--- \(if .new_file then "/dev/null" else "a/" + .old_path end)\n+++ \(if .deleted_file then "/dev/null" else "b/" + .new_path end)\n\(.diff // "")"' <<<"$d"
+}
+forge_behind() {   # <tujuan> <head> -> jumlah commit di <tujuan> yang belum ada di <head>
+  local p o; _fg_gitlab_only && p="$(forge_pid)" && [ -n "$p" ] || return 1
+  o="$(_fg_obj _fg_gl "projects/$p/repository/compare?from=$(_fg_q "$2")&to=$(_fg_q "$1")")" || return 1
+  jq -e '.commits | length' <<<"$o"
+}
+forge_merge_base() {   # <tujuan> <head> -> sha merge-base
+  local p o; _fg_gitlab_only && p="$(forge_pid)" && [ -n "$p" ] || return 1
+  o="$(_fg_obj _fg_gl "projects/$p/repository/merge_base?refs[]=$(_fg_q "$1")&refs[]=$(_fg_q "$2")")" || return 1
+  jq -er '.id // empty' <<<"$o"
+}
+forge_default_branch() {
+  local p o; _fg_gitlab_only && p="$(forge_pid)" && [ -n "$p" ] || return 1
+  o="$(_fg_obj _fg_gl "projects/$p")" || return 1
+  jq -er '.default_branch // empty' <<<"$o"
+}
+forge_file_raw() {   # <ref> <jalur> [berkas-keluaran]: isi berkas apa adanya; exit 4 = tidak ada (404), 1 = galat lain
+  local p ef rc=0; _fg_gitlab_only && p="$(forge_pid)" && [ -n "$p" ] || return 1
+  ef="$(mktemp "${TMPDIR:-/tmp}/forge.err.XXXXXX")"
+  glab api "projects/$p/repository/files/$(_fg_q "$2")/raw?ref=$(_fg_q "$1")" >"${3:-/dev/stdout}" 2>"$ef" || rc=1
+  [ "$rc" = 0 ] || { grep -qE '404|Not Found' "$ef" && rc=4; }
+  rm -f "$ef"; return "$rc"
 }

@@ -90,6 +90,12 @@ msg_en() {
     gate.sched_inactive_until_default) printf 'scheduled workflow %s is inactive until merged into the default branch (%s)' "$@" ;;
     gate.missing_release_note) printf 'PR is missing a '\''Release note:'\'' line (docs/WORKFLOW.md on %s uses CHANGELOG.md); write '\''Release note: <Added|Changed|Fixed|Security> - <text>'\'' or '\''Release note: -'\'' if internal' "$@" ;;
     gate.passed) printf 'gate passed for head %s. Merge with: gh pr merge %s --match-head-commit %s' "$@" ;;
+    gate.passed_gl) printf 'gate passed for head %s (MR !%s). Merge with: merge-pr.sh (pinned to sha %s)' "$@" ;;
+    gate.fork_mr) printf 'MR !%s comes from another project (fork); it is not merged automatically' "$@" ;;
+    gate.no_closing_issue) printf 'MR !%s has no closing issue (closes_issues empty, no "Closes #N" in the description)' "$@" ;;
+    gate.ci_none) printf 'no pipeline for head %s (none, skipped, or not for this head); CI must be green' "$@" ;;
+    gate.ci_status_unreadable) printf 'pipeline status for head %s could not be read' "$@" ;;
+    gate.raw_unreadable) printf 'could not read %s on %s (REST)' "$@" ;;
     autopilot.unknown_arg) printf 'unknown argument: %s' "$@" ;;
     autopilot.already_running) printf 'autopilot already running (pid %s, started %s)' "$@" ;;
     autopilot.lock_failed) printf 'autopilot: cannot take lock %s' "$@" ;;

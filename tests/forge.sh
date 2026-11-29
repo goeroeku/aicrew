@@ -66,7 +66,7 @@ ok "forge: gitlab pr_list --state open -> opened" "$(GL forge_pr_list --head x -
 ok "forge: github pr_list" "$(fgj "$(GH forge_pr_list --head issue-5 --state all)")" "$(fgj '[{"number":5,"state":"MERGED","headRef":"issue-5"},{"number":8,"state":"OPEN","headRef":"issue-5"}]')"
 # catatan
 ok "forge: gitlab notes: system, Reporter, Developer, bukan anggota" "$(GL forge_notes 7 | jq -c '[.[].trusted]')" '[false,false,true,false]'
-ok "forge: gitlab notes bentuk" "$(GL forge_notes 7 | jq -cS '.[2]')" "$(fgj '{"body":"Laporan qa: lulus","author":"dev","createdAt":"2026-01-03T00:00:00Z","trusted":true}')"
+ok "forge: gitlab notes bentuk" "$(GL forge_notes 7 | jq -cS '.[2]')" "$(fgj '{"body":"Laporan qa: lulus","author":"dev","createdAt":"2026-01-03T00:00:00Z","updatedAt":"2026-01-03T00:00:00Z","url":"!7 note 3","trusted":true}')"
 jq -nc '[range(0;100)|{id:(.+1),body:"n\(.)",author:{id:3,username:"dev"},created_at:"2026-01-01T00:00:00Z",system:false}]' > "$FGFIX/glab-P_merge_requests_11_notes.json"
 jq -nc '[range(100;150)|{id:(.+1),body:"n\(.)",author:{id:3,username:"dev"},created_at:"2026-01-01T00:00:00Z",system:false}]' > "$FGFIX/glab-P_merge_requests_11_notes-p2.json"
 ok "forge: gitlab notes 150 lintas 2 halaman semua muncul" "$(GL forge_notes 11 | jq -c '[length,(map(.trusted)|all),.[149].body]')" '[150,true,"n149"]'
@@ -171,3 +171,87 @@ ok "forge: pr_list argumen ganjil -> 64" "$(GL forge_pr_list --head >/dev/null 2
 ok "forge: issue_list argumen ganjil -> 64" "$(GL forge_issue_list --label >/dev/null 2>&1; echo $?)" 64
 : > "$CALLS"; GL forge_pr_list --head 'a b&c' --state open >/dev/null; GL forge_issue_list --state open --label 'x y&z' >/dev/null
 ok "forge: nilai query ter-encode" "$(grep -c 'source_branch=a%20b%26c' "$CALLS")|$(grep -c 'labels=x%20y%26z' "$CALLS")" '1|1'
+
+# --- Task 4: gerbang pr-merge-check.sh di gitlab (glab palsu; gh tak boleh terpanggil) ---
+GATE="$root/scripts/pr-merge-check.sh"; E40="$(printf 'e%.0s' $(seq 40))"
+G_NOCLOSE_DEFAULT='[{"iid":61}]'
+ggate_mk() {   # <n>: MR hijau lengkap; ubah lewat G_SHA G_DESC G_LABELS G_SRC G_CLOSES G_NOTE G_AUTHOR G_SYSTEM G_PIPE G_EXTRA
+  local n="$1" sha="${G_SHA:-$E40}" f="$FGFIX/glab-P_merge_requests_$1"
+  jq -nc --argjson n "$n" --arg s "$sha" --arg d "${G_DESC-Closes #61}" --argjson l "${G_LABELS:-[]}" --argjson sp "${G_SRC:-5}" \
+    '{iid:$n,state:"opened",sha:$s,target_branch:"main",source_branch:"issue-61",draft:false,description:$d,labels:$l,source_project_id:$sp,target_project_id:5,author:{id:3,username:"dev"},created_at:"2026-01-01T00:00:00Z",merge_commit_sha:null}' > "$f.json"
+  echo "${G_CLOSES:-$G_NOCLOSE_DEFAULT}" > "${f}_closes_issues.json"
+  jq -nc --arg b "${G_NOTE-Laporan qa: lulus
+Commit: $sha}" --argjson au "${G_AUTHOR:-3}" --argjson sys "${G_SYSTEM:-false}" --arg x "${G_EXTRA:-}" --arg s "$sha" \
+    '[{id:1,body:$b,author:{id:$au,username:"u"},created_at:"2026-01-02T00:00:00Z",updated_at:"2026-01-02T00:00:00Z",system:$sys}]
+     + (if $x == "" then [] else [{id:2,body:($x + "\nCommit: " + $s),author:{id:3,username:"dev"},created_at:"2026-01-02T00:00:01Z",updated_at:"2026-01-02T00:00:01Z",system:false}] end)' > "${f}_notes.json"
+  echo '[{"old_path":"src/a.go","new_path":"src/a.go","new_file":false,"renamed_file":false,"deleted_file":false,"diff":"@@ -1 +1,2 @@\n a\n+b\n"}]' > "${f}_diffs.json"
+  echo "[{\"id\":1,\"sha\":\"$sha\",\"status\":\"${G_PIPE:-success}\"}]" > "${f}_pipelines.json"
+  echo '{"iid":61,"state":"opened","description":"isi","labels":[]}' > "$FGFIX/glab-P_issues_61.json"; echo '[]' > "$FGFIX/glab-P_issues_61_notes.json"
+  echo '{"commits":[]}' > "$FGFIX/glab-P_repository_compare.json"
+}
+ggate() { : > "$CALLS_ALL"; ( cd "$FG/gl" && PATH="$FG/bin:$PATH" bash "$GATE" "$@" 2>&1 ); }
+gok() { grep -Ec "^ok: .*$E40" <<<"$1"; }   # 1 = lolos dengan sha head
+ggate_mk 60; out="$(ggate 60 main --auto)"; rc=$?
+ok "gerbang gitlab: semua hijau + vonis qa Developer untuk head -> ok: <sha>" "$rc|$(gok "$out")|$(grep -c '^gh ' "$CALLS_ALL")" '0|1|0'
+G_NOTE=$'Laporan qa: lulus\nCommit: dddddddddddddddddddddddddddddddddddddddd' ggate_mk 62; out="$(ggate 62 main --auto)"; rc=$?
+ok "gerbang gitlab: vonis untuk SHA lama -> ditolak (butuh vonis QA)" "$rc|$(gok "$out")|$(grep -c '^GAGAL:' <<<"$out")" '1|0|1'
+G_AUTHOR=2 ggate_mk 63; out="$(ggate 63 main --auto)"; rc=$?
+ok "gerbang gitlab: vonis dari Reporter -> ditolak" "$rc|$(gok "$out")" '1|0'
+G_SYSTEM=true ggate_mk 64; out="$(ggate 64 main --auto)"; rc=$?
+ok "gerbang gitlab: vonis dari catatan sistem -> ditolak" "$rc|$(gok "$out")" '1|0'
+G_LABELS='["needs-security"]' ggate_mk 65; out="$(ggate 65 main --auto)"; rc=$?
+ok "gerbang gitlab: needs-security tanpa 'Laporan security: lulus' -> ditolak" "$rc|$(gok "$out")|$(grep -c 'security' <<<"$out")" '1|0|1'
+G_LABELS='["needs-security"]' G_EXTRA='Laporan security: lulus' ggate_mk 66; out="$(ggate 66 main --auto)"; rc=$?
+ok "gerbang gitlab: needs-security + laporan lulus untuk head -> lolos" "$rc|$(gok "$out")" '0|1'
+G_CLOSES='[]' G_DESC='tanpa isu' ggate_mk 67; out="$(ggate 67 main --auto)"; rc=$?
+ok "gerbang gitlab: tanpa isu penutup (closes_issues kosong, deskripsi tanpa Closes) -> ditolak" "$rc|$(gok "$out")" '1|0'
+G_PIPE=manual ggate_mk 68; out="$(ggate 68 main --auto)"; rc=$?
+ok "gerbang gitlab: pipeline manual terhenti -> ditolak" "$rc|$(gok "$out")" '1|0'
+G_PIPE=failed ggate_mk 69; echo '[{"status":"failed","allow_failure":false}]' > "$FGFIX/glab-P_pipelines_1_jobs.json"; out="$(ggate 69 main --auto)"; rc=$?
+ok "gerbang gitlab: pipeline gagal -> ditolak" "$rc|$(gok "$out")" '1|0'
+G_PIPE=success ggate_mk 70; echo '[]' > "$FGFIX/glab-P_merge_requests_70_pipelines.json"; out="$(ggate 70 main --auto)"; rc=$?
+ok "gerbang gitlab: tanpa pipeline -> ditolak" "$rc|$(gok "$out")" '1|0'
+for k in merge_requests/71/notes merge_requests/71/diffs merge_requests/71/pipelines members merge_requests/71/closes_issues issues/61 compare; do
+  ggate_mk 71; : > "$CALLS"; out="$(GLAB_FAIL=$k ggate 71 main --auto)"; rc=$?
+  ok "gerbang gitlab: glab gagal baca ($k) -> ditolak (gagal tertutup)" "$rc|$(gok "$out")|$(grep -c '^GAGAL:' <<<"$out")" '1|0|1'
+done
+G_SRC=9 ggate_mk 72; out="$(ggate 72 main --auto)"; rc=$?
+ok "gerbang gitlab: MR dari fork -> ditolak" "$rc|$(gok "$out")" '1|0'
+ggate_mk 73; echo '{"commits":[{"id":"x"}]}' > "$FGFIX/glab-P_repository_compare.json"; out="$(ggate 73 main --auto)"; rc=$?
+ok "gerbang gitlab: MR tertinggal dari tujuan -> ditolak" "$rc|$(gok "$out")" '1|0'
+G_LABELS='["owner-hold"]' ggate_mk 74; out="$(ggate 74 main --auto)"; rc=$?
+ok "gerbang gitlab: owner-hold -> ditolak" "$rc|$(gok "$out")" '1|0'
+ggate_mk 75; jq -c '.target_branch="lain"' "$FGFIX/glab-P_merge_requests_75.json" > "$FG/x" && cp "$FG/x" "$FGFIX/glab-P_merge_requests_75.json"; out="$(ggate 75 main --auto)"; rc=$?
+ok "gerbang gitlab: basis MR != tujuan -> ditolak" "$rc|$(gok "$out")" '1|0'
+ggate_mk 76; echo '[{"old_path":"docs/WORKFLOW.md","new_path":"docs/WORKFLOW.md","new_file":false,"renamed_file":false,"deleted_file":false,"diff":"@@ -1 +1,2 @@\n a\n+b\n"}]' > "$FGFIX/glab-P_merge_requests_76_diffs.json"; out="$(ggate 76 main --auto)"; rc=$?
+ok "gerbang gitlab: menyentuh docs/WORKFLOW.md -> ditolak" "$rc|$(gok "$out")" '1|0'
+ggate_mk 77; echo '[{"old_path":"src/a_test.go","new_path":"src/a_test.go","new_file":false,"renamed_file":false,"deleted_file":false,"diff":"@@ -1,2 +1 @@\n a\n-b\n"}]' > "$FGFIX/glab-P_merge_requests_77_diffs.json"; out="$(ggate 77 main --auto)"; rc=$?
+ok "gerbang gitlab: hapus baris di berkas tes tanpa persetujuan owner -> ditolak" "$rc|$(gok "$out")" '1|0'
+ggate_mk 78; echo '[{"old_path":"x.go","new_path":"x.go","new_file":false,"renamed_file":false,"deleted_file":false,"diff":"@@ -0,0 +1 @@\n+AKIAABCDEFGHIJKLMNOP\n"}]' > "$FGFIX/glab-P_merge_requests_78_diffs.json"; out="$(ggate 78 main --auto)"; rc=$?
+ok "gerbang gitlab: rahasia di diff -> ditolak (baseline-scan)" "$rc|$(gok "$out")|$(grep -c 'BLOK' <<<"$out")" '1|0|1'
+ggate_mk 79; out="$(ggate 79 main)"; rc=$?
+ok "gerbang gitlab: mode manual (tanpa --auto) lolos tanpa gh" "$rc|$(gok "$out")|$(grep -c '^gh ' "$CALLS_ALL")" '0|1|0'
+
+G_LABELS='["risk:L2"]' ggate_mk 83; out="$(ggate 83 main --auto)"; rc=$?
+ok "gerbang gitlab: risk:L2 tanpa izin sementara -> ditolak" "$rc|$(gok "$out")" '1|0'
+ggate_mk 84; echo '[{"old_path":"docs/a.md","new_path":"docs/a.md","new_file":false,"renamed_file":false,"deleted_file":false,"diff":"@@ -1 +1,2 @@\n a\n+b\n"}]' > "$FGFIX/glab-P_merge_requests_84_diffs.json"; out="$(ggate 84 main --auto)"; rc=$?
+ok "gerbang gitlab: MR dokumentasi saja lolos tanpa vonis QA dan tanpa CI" "$rc|$(gok "$out")" '0|1'
+
+# --- Task 5: merge-pr.sh di gitlab ---
+MP="$root/scripts/merge-pr.sh"
+fgrepo glm - gitlab; git clone -q --bare "$FG/glm" "$FG/glm-origin.git"; git -C "$FG/glm" remote add origin "file://$FG/glm-origin.git"   # origin lokal: --after membuktikan merge commit ada di origin/main
+TIP="$(git -C "$FG/glm" rev-parse main)"
+mkdir -p "$FG/bin2"; printf '%s\n' '#!/bin/sh' 'case "$*" in "mr merge"*--help*) ;; "mr merge "*) f="$FGFIX/glab-P_merge_requests_$3.json"; jq ".state=\"merged\"" "$f" > "$f.t" && mv "$f.t" "$f" ;; esac' "exec $FG/bin/glab \"\$@\"" > "$FG/bin2/glab"; chmod +x "$FG/bin2/glab"   # glab yang "merge"-nya benar-benar mengubah status MR
+gmp() { : > "$CALLS_ALL"; ( cd "$FG/glm" && PATH="$FG/bin2:$FG/bin:$PATH" GLAB_SHA_FLAG=1 bash "$MP" "$@" 2>&1 ); }
+ggate_mk 80; jq --arg t "$TIP" '.merge_commit_sha=$t' "$FGFIX/glab-P_merge_requests_80.json" > "$FG/x" && cp "$FG/x" "$FGFIX/glab-P_merge_requests_80.json"
+out="$(gmp 80 main --branch issue-61)"; rc=$?
+ok "merge-pr gitlab: gerbang lolos -> forge_pr_merge dengan sha dari baris ok:, lalu --after" "$rc|$(grep -c "^glab mr merge 80 --sha $E40 --auto-merge=false\$" "$CALLS_ALL")|$(grep -c '^gh ' "$CALLS_ALL")|$(grep -c '^ok: ' <<<"$out")" '0|1|0|2'
+G_NOTE=$'Laporan qa: lulus\nCommit: dddddddddddddddddddddddddddddddddddddddd' ggate_mk 81
+out="$(gmp 81 main --branch issue-61)"; rc=$?
+ok "merge-pr gitlab: gerbang menolak -> tanpa merge, exit 1, keluaran gerbang dicetak, tanpa panggilan gh (probe kuota)" "$rc|$(grep -cE '^glab mr merge|^glab api -X' "$CALLS_ALL")|$(grep -c '^GAGAL:' <<<"$out")|$(grep -c '^gh ' "$CALLS_ALL")" '1|0|1|0'
+ggate_mk 82; out="$(GLAB_FAIL=merge_requests/82/notes gmp 82 main --branch issue-61)"; rc=$?
+ok "merge-pr gitlab: glab gagal baca -> gagal tertutup, tanpa merge, tanpa jalur lokal" "$rc|$(grep -cE '^glab mr merge' "$CALLS_ALL")|$(grep -c 'jalur merge lokal' <<<"$out")" '1|0|0'
+fgrepo glq - gitlab; printf 'Forge: gitlab\nQuota mode: local\n' > "$FG/glq/docs/WORKFLOW.md"; git -C "$FG/glq" commit -qam q
+out="$( ( cd "$FG/glq" && : > "$CALLS_ALL"; PATH="$FG/bin:$PATH" bash "$MP" 5 main --branch issue-5 2>&1 ) )"; rc=$?
+ok "merge-pr gitlab: Quota mode: local tercatat di tujuan -> jalur local-merge.sh (tanpa gerbang/glab/gh)" "$rc|$(grep -c 'GAGAL' <<<"$out")|$(grep -c 'fetch origin' <<<"$out")|$(wc -l < "$CALLS_ALL" | tr -d ' ')" '1|1|1|0'
+ok "merge-pr: bentuk argumen tak berubah (pr bukan angka -> exit 64)" "$( (cd "$FG/glm" && bash "$MP" x main >/dev/null 2>&1); echo $?)" 64

@@ -90,6 +90,12 @@ msg_id() {
     gate.sched_inactive_until_default) printf 'alur terjadwal %s tidak aktif sampai ada di cabang bawaan (%s)' "$@" ;;
     gate.missing_release_note) printf 'PR tanpa baris '\''Release note:'\'' (docs/WORKFLOW.md di %s memakai CHANGELOG.md); tulis '\''Release note: <Added|Changed|Fixed|Security> - <teks>'\'' atau '\''Release note: -'\'' bila internal' "$@" ;;
     gate.passed) printf 'gerbang lolos untuk head %s. Merge dengan: gh pr merge %s --match-head-commit %s' "$@" ;;
+    gate.passed_gl) printf 'gerbang lolos untuk head %s (MR !%s). Merge dengan: merge-pr.sh (dipin ke sha %s)' "$@" ;;
+    gate.fork_mr) printf 'MR !%s berasal dari proyek lain (fork); tidak di-merge otomatis' "$@" ;;
+    gate.no_closing_issue) printf 'MR !%s tanpa isu penutup (closes_issues kosong, deskripsi tanpa "Closes #N")' "$@" ;;
+    gate.ci_none) printf 'tidak ada pipeline untuk head %s (kosong, skipped, atau bukan untuk head ini); CI harus hijau' "$@" ;;
+    gate.ci_status_unreadable) printf 'status pipeline untuk head %s tak terbaca' "$@" ;;
+    gate.raw_unreadable) printf 'gagal membaca %s di %s (REST)' "$@" ;;
     autopilot.unknown_arg) printf 'argumen tak dikenal: %s' "$@" ;;
     autopilot.already_running) printf 'autopilot already running (pid %s, started %s)' "$@" ;;
     autopilot.lock_failed) printf 'autopilot: cannot take lock %s' "$@" ;;
