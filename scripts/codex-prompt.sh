@@ -9,7 +9,7 @@ if source "$(dirname "$0")/ghx.sh" 2>/dev/null && ghx_local; then   # Quota mode
     || { echo "codex-prompt: cannot read issue #$n" >&2; exit 1; }
   exit 0
 fi
-if source "$(dirname "$0")/lib/forge.sh" 2>/dev/null && [ "$(forge_kind 2>/dev/null)" = gitlab ]; then   # gitlab (#189): judul/isi + catatan anggota tepercaya (access_level>=30) lewat forge
+if source "$(dirname "$0")/lib/forge.sh" 2>/dev/null && { forge_stop_on_conflict; [ "$(forge_kind 2>/dev/null)" = gitlab ]; }; then   # gitlab (#189): judul/isi + catatan anggota tepercaya (access_level>=30) lewat forge
   t="$(forge_issue_text "$n")" && cm="$(forge_notes "$n" issue)" || { echo "codex-prompt: cannot read issue #$n" >&2; exit 1; }
   jq -rn --arg n "$n" --argjson t "$t" --argjson c "$cm" '"# Issue #\($n): \($t.title)\n\n## Issue body (includes acceptance criteria)\n\n\($t.body)\n\n## Owner comments\n\n" + ([$c[] | select(.trusted) | .body] | join("\n\n---\n\n"))' \
     || { echo "codex-prompt: cannot parse issue #$n" >&2; exit 1; }

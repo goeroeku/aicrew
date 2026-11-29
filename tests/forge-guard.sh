@@ -67,6 +67,11 @@ ok "release-notes --parse-body di gitlab: tidak diblokir guard (exit 0, tanpa pe
 fgrepo cfl git@gitlab.example.com:g/p.git github
 ( cd "$FG/cfl" && PATH="$AF/bin:$PATH" bash "$root/scripts/resume.sh" >/dev/null 2>&1 ); ok "resume: Forge: bertentangan dengan remote -> exit 2" "$?" 2
 ( cd "$FG/cfl" && PATH="$AF/bin:$PATH" bash "$root/scripts/integrated.sh" 7 >/dev/null 2>&1 ); ok "integrated: Forge: bertentangan dengan remote -> exit 2" "$?" 2
+CF() { ( cd "$FG/cfl" && PATH="$AF/bin:$PATH" bash "$root/scripts/$1" "${@:2}" >/dev/null 2>"$FG/cf.err" ); echo "$?|$(grep -c 'bertentangan' "$FG/cf.err")"; }
+for sc in "blocked-list.sh" "blocked-note.sh 7 x" "blocked-mark.sh 7 alasan" "cleanup.sh --count" "owner-actions.sh $FG/cf.d" "codex-prompt.sh 7" "file-overlap.sh"; do
+  ok "${sc%% *}: Forge: bertentangan dengan remote -> berhenti exit 2 + pesan (bukan jatuh ke github)" "$(CF $sc)" '2|1'
+done
+( cd "$FG/cfl" && PATH="$AF/bin:$PATH" AICREW_CAFF=1 bash "$root/scripts/autopilot.sh" --sleep 0 >/dev/null 2>&1 ); ok "autopilot: Forge: bertentangan dengan remote -> exit 7 (bukan 2 = buntu)" "$?" 7
 
 # --- snapshot dua halaman (glab --paginate mencetak tiap halaman berurutan) ---
 PG="$AF/pg"; mkdir -p "$PG/bin" "$PG/fix"

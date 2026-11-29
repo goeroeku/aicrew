@@ -9,6 +9,7 @@ n="${1:-}"; shift || true; reason="$*"
 case "$n" in ''|*[!0-9]*) echo "$(msg blocked.mark_usage)" >&2; exit 64 ;; esac
 [ -n "$reason" ] || { echo "$(msg blocked.mark_usage)" >&2; exit 64; }
 rc=0
+ghx_local || forge_stop_on_conflict
 if ! ghx_local && [ "$(forge_kind 2>/dev/null)" = gitlab ]; then   # gitlab (#189): label + satu komentar lewat forge; isu tak terbaca = exit 1 (tanpa antrean github)
   v="$(forge_issue_view "$n")" || exit 1; labels="$(jq -r '.labels[]?' <<<"$v")"
   grep -qx blocked <<<"$labels" && { echo "$(msg blocked.already "$n")"; exit 0; }

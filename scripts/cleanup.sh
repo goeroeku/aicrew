@@ -14,6 +14,7 @@
 set -u
 here="$(dirname "$0")"; source "$here/ghx.sh"; source "$here/lib/msg.sh"; source "$here/lib/forge.sh"
 if ghx_local; then case "${1:-}" in --count|--hitung) echo 0 ;; *) echo "$(msg cleanup.local_skipped)" ;; esac; exit 0; fi   # Quota mode: local: tak ada PR GitHub untuk dicocokkan; cabang ter-merge lokal tetap urusan pemilik
+forge_stop_on_conflict
 if [ "$(forge_kind 2>/dev/null)" = gitlab ]; then case "${1:-}" in --count|--hitung) echo 0 ;; *) echo "$(msg cleanup.unsupported_backend gitlab)" >&2 ;; esac; exit 0; fi   # gitlab (#189): pencocokan PR merged memakai REST github; dilewati, tak pernah menghentikan alur
 usage() { echo "$(msg cleanup.usage)" >&2; exit 64; }
 only=""; issue=""; fetch=1; apply=0; aftermerge=0; count=0

@@ -10,6 +10,7 @@ if ghx_local; then   # Quota mode: local: komentar di isu lokal (nomor PR = nomo
   ls_comments "$pr" | jq -e --arg l "$line" 'any(.[]; .body == $l)' >/dev/null 2>&1 || ls_comment "$pr" "$line"
   echo "$(msg blocked.note_allow_hint "$cmd")"; exit 0
 fi
+forge_stop_on_conflict
 if [ "$(forge_kind 2>/dev/null)" = gitlab ]; then   # gitlab (#189): catatan MR lewat forge, idempoten
   forge_notes "$pr" | jq -e --arg l "$line" 'any(.[]; .body == $l)' >/dev/null || forge_pr_comment "$pr" "$line"
   echo "$(msg blocked.note_allow_hint "$cmd")"; exit 0

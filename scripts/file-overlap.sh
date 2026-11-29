@@ -11,6 +11,7 @@ source "$here/lib/msg.sh"
 src=""; [ "${1:-}" != --json ] || src="${2:--}"
 if [ -n "$src" ]; then if [ "$src" = - ]; then data="$(cat)"; else data="$(cat "$src")" || exit 2; fi
 else source "$here/ghx.sh"; source "$here/lib/forge.sh"
+  forge_stop_on_conflict
   if [ "$(forge_kind 2>/dev/null)" = gitlab ]; then data="$(forge_issues_snapshot open)" || exit 2   # gitlab (#189): bentuk sama ({number,body,labels:[{name}]})
   else data="$(ghx_issues open - 200 number,body,labels)" || exit 2; fi; fi
 out="$(jq -r '

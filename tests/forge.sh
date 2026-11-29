@@ -7,9 +7,9 @@ for t in glab gh; do
   cat > "$FG/bin/$t" <<'EOS'
 #!/bin/sh
 t="$(basename "$0")"; pre=P; [ "$t" = gh ] && pre=R
-[ "$t $1 $2" = "glab auth status" ] && exit "${GLAB_AUTH:-0}"
+[ "$t $1 $2" = "glab auth status" ] && { [ -z "${GLAB_AUTH_HOST:-}" ] || { case " $* " in *" --hostname $GLAB_AUTH_HOST "*) exit 0 ;; *) exit 1 ;; esac; }; exit "${GLAB_AUTH:-0}"; }
 echo "$t $*" >> "$CALLS_ALL"
-[ "$t $1 $2" = "glab mr merge" ] && { case " $* " in *" --help "*) [ "${GLAB_SHA_FLAG:-0}" = 1 ] && echo "      --sha string   merge only if head matches; --auto-merge  Set auto-merge" || echo "      --squash"; exit 0 ;; esac; exit "${MERGE_RC:-0}"; }
+[ "$t $1 $2 $3 $4" = "glab api -X POST" ] && exit 0   # cancel_merge_when_pipeline_succeeds (tercatat di CALLS_ALL)
 [ "$t $1 $2 $3" = "glab api -X PUT" ] && { echo "$4" >> "$CALLS"; [ "${MERGE_RC:-0}" = 0 ] && echo '{}'; exit "${MERGE_RC:-0}"; }
 [ "$t $1 $2" = "gh pr merge" ] && exit "${MERGE_RC:-0}"
 [ "$t $1" = "gh pr" ] && { cat "$FGFIX/gh-closing.txt"; exit 0; }
@@ -142,23 +142,30 @@ out="$(mg GH forge_pr_merge 5 "$SHA" 2>&1)"; rc=$?
 ok "forge: github merge -> gh pr merge --merge --match-head-commit" "$rc|$(grep -c "^gh pr merge 5 --merge --match-head-commit $SHA\$" "$CALLS_ALL")|$(grep -ciE 'squash|auto' "$CALLS_ALL")" '0|1|0'
 out="$(MERGE_RC=1 mg GH forge_pr_merge 5 "$SHA" 2>&1)"; rc=$?
 ok "forge: github merge gagal -> exit 1 + pesan, satu panggilan" "$rc|$(grep -c 'gagal' <<<"$out")|$(grep -c '^gh pr merge' "$CALLS_ALL")" '1|1|1'
-out="$(GLAB_SHA_FLAG=1 mg GL forge_pr_merge 31 "$SHA" 2>&1)"; rc=$?
-ok "forge: gitlab merge pakai --sha bila ada di help" "$rc|$(grep -c "^glab mr merge 31 --sha $SHA --auto-merge=false\$" "$CALLS_ALL")|$(grep -c '^glab api -X' "$CALLS_ALL")|$(grep -ciE 'squash|auto-merge=true|when' "$CALLS_ALL")" '0|1|0|0'
-out="$(GLAB_SHA_FLAG=0 mg GL forge_pr_merge 31 "$SHA" 2>&1)"; rc=$?
-ok "forge: gitlab merge tanpa --sha di help -> API PUT dengan sha" "$rc|$(grep -c "^glab api -X PUT projects/aic-lab%2Fsub%2Faccentra/merge_requests/31/merge -f sha=$SHA\$" "$CALLS_ALL")|$(grep -c '^glab mr merge 31' "$CALLS_ALL")|$(grep -ciE 'squash|auto|when' "$CALLS_ALL")" '0|1|0|0'
-out="$(MERGE_RC=1 GLAB_SHA_FLAG=0 mg GL forge_pr_merge 31 "$SHA" 2>&1)"; rc=$?
-ok "forge: gitlab merge API gagal (409 sha beda) -> exit 1, tanpa panggilan kedua" "$rc|$(grep -c 'gagal' <<<"$out")|$(grep -c '^glab' "$CALLS_ALL")" '1|1|2'
-out="$(MERGE_RC=1 GLAB_SHA_FLAG=1 mg GL forge_pr_merge 31 "$SHA" 2>&1)"; rc=$?
-ok "forge: gitlab merge --sha gagal -> exit 1, tak ada cadangan longgar" "$rc|$(grep -c '^glab api' "$CALLS_ALL")" '1|0'
-
+PUTRE="^glab api -X PUT projects/aic-lab%2Fsub%2Faccentra/merge_requests/31/merge -f sha=$SHA -f should_remove_source_branch=false\$"
+out="$(mg GL forge_pr_merge 31 "$SHA" 2>&1)"; rc=$?
+ok "forge: gitlab merge selalu lewat API PUT dengan sha pin, tanpa glab mr merge/auto-merge" "$rc|$(grep -c "$PUTRE" "$CALLS_ALL")|$(grep -c '^glab mr merge' "$CALLS_ALL")|$(grep -ciE 'squash|auto|when_pipeline|POST' "$CALLS_ALL")" '0|1|0|0'
+out="$(MERGE_RC=1 mg GL forge_pr_merge 31 "$SHA" 2>&1)"; rc=$?
+ok "forge: gitlab merge API gagal (409 sha beda) -> exit 1, satu panggilan, tanpa cadangan longgar" "$rc|$(grep -c 'gagal' <<<"$out")|$(grep -c '^glab' "$CALLS_ALL")" '1|1|1'
 # I1: rc 0 dari glab belum bukti merge; baca ulang MR: wajib merged dan sha == pin
 mrs() { jq -nc --arg st "$2" --arg s "$3" --argjson n "$1" '{iid:$n,state:$st,sha:$s,target_branch:"main",source_branch:"b",draft:false,description:"",labels:[],source_project_id:5,target_project_id:5}' > "$FGFIX/glab-P_merge_requests_$1.json"; }
 mrs 32 opened "$SHA"; mrs 33 merged "$B40"
-for f in 0 1; do
-  ok "forge: gitlab merge rc 0 tapi MR masih opened (antre) -> exit 1 (sha-flag=$f)" "$(GLAB_SHA_FLAG=$f GL forge_pr_merge 32 "$SHA" >/dev/null 2>&1; echo $?)" 1
-  ok "forge: gitlab merge rc 0 tapi merged dengan sha lain -> exit 1 (sha-flag=$f)" "$(GLAB_SHA_FLAG=$f GL forge_pr_merge 33 "$SHA" >/dev/null 2>&1; echo $?)" 1
-  ok "forge: gitlab merge merged dengan sha pin -> exit 0 (sha-flag=$f)" "$(GLAB_SHA_FLAG=$f GL forge_pr_merge 31 "$SHA" >/dev/null 2>&1; echo $?)" 0
-done
+ok "forge: gitlab merge rc 0 tapi MR masih opened (antre) -> exit 1 + antrean auto-merge dibatalkan" "$(mg GL forge_pr_merge 32 "$SHA" >/dev/null 2>&1; echo $?)|$(grep -c '^glab api -X POST projects/aic-lab%2Fsub%2Faccentra/merge_requests/32/cancel_merge_when_pipeline_succeeds' "$CALLS_ALL")" '1|1'
+ok "forge: gitlab merge rc 0 tapi merged dengan sha lain -> exit 1" "$(GL forge_pr_merge 33 "$SHA" >/dev/null 2>&1; echo $?)" 1
+ok "forge: gitlab merge merged dengan sha pin -> exit 0" "$(mg GL forge_pr_merge 31 "$SHA" >/dev/null 2>&1; echo $?)" 0
+# lintas-proyek: closes_issues dari proyek lain -> gagal tertutup (iid bertabrakan)
+jq -nc '{iid:55,state:"opened",sha:"x",target_branch:"main",source_branch:"b",draft:false,description:"",labels:[],source_project_id:5,target_project_id:5}' > "$FGFIX/glab-P_merge_requests_55.json"; echo '[{"iid":3,"project_id":99}]' > "$FGFIX/glab-P_merge_requests_55_closes_issues.json"
+ok "forge: closing_issues sebelum uji lintas-proyek: proyek sama -> 3" "$(echo '[{"iid":3,"project_id":5}]' > "$FGFIX/glab-P_merge_requests_55_closes_issues.json"; GL forge_closing_issues 55)" 3
+echo '[{"iid":3,"project_id":99}]' > "$FGFIX/glab-P_merge_requests_55_closes_issues.json"
+ok "forge: closing_issues dengan project_id proyek lain -> non-nol" "$(GL forge_closing_issues 55 >/dev/null 2>&1; echo $?)" 1
+echo '[{"iid":3,"project_id":5},{"iid":4}]' > "$FGFIX/glab-P_merge_requests_55_closes_issues.json"
+ok "forge: closing_issues tanpa project_id -> non-nol" "$(GL forge_closing_issues 55 >/dev/null 2>&1; echo $?)" 1
+# deteksi gitlab: glab hanya login ke gitlab.example.com
+fgrepo ghe git@ghe.corp.example.com:o/r.git -; fgrepo glx git@gitlab.example.com:o/r.git -; fgrepo glh git@git.internal.example:o/r.git -
+out="$(GLAB_AUTH_HOST=gitlab.example.com fk ghe forge_kind 2>&1)"; rc=$?; ok "forge: host GitHub Enterprise + glab login ke host lain -> tak terdeteksi (exit 2)" "$rc|$(grep -c 'forge tidak terdeteksi' <<<"$out")" '2|1'
+ok "forge: glab login ke host remote ini -> gitlab" "$(GLAB_AUTH_HOST=gitlab.example.com fk glx forge_kind 2>&1)" gitlab
+out="$(GLAB_AUTH_HOST=gitlab.example.com fk glh forge_kind 2>&1)"; rc=$?; ok "forge: host lain tanpa login/GITLAB_HOST -> tak terdeteksi" "$rc" 2
+ok "forge: GITLAB_HOST == host remote -> gitlab (tanpa login)" "$(GITLAB_HOST=https://git.internal.example/ GLAB_AUTH_HOST=none fk glh forge_kind 2>&1)" gitlab
 # I2: kata kunci dengan batas kata, nomor terikat kata kunci
 gcl() { jq -nc --argjson n "$1" --arg d "$2" '{iid:$n,state:"opened",sha:"x",target_branch:"main",source_branch:"b",draft:false,description:$d,labels:[],source_project_id:5,target_project_id:5}' > "$FGFIX/glab-P_merge_requests_$1.json"; echo '[]' > "$FGFIX/glab-P_merge_requests_$1_closes_issues.json"; }
 gcl 51 "prefix #3, disclosed #5"; ok "forge: closing cadangan tanpa kata kunci sungguhan (prefix/disclosed) -> kosong" "$(GL forge_closing_issues 51)" ""
@@ -181,7 +188,7 @@ ok "forge: nilai query ter-encode" "$(grep -c 'source_branch=a%20b%26c' "$CALLS"
 
 # --- Task 4: gerbang pr-merge-check.sh di gitlab (glab palsu; gh tak boleh terpanggil) ---
 GATE="$root/scripts/pr-merge-check.sh"; E40="$(printf 'e%.0s' $(seq 40))"
-G_NOCLOSE_DEFAULT='[{"iid":61}]'
+G_NOCLOSE_DEFAULT='[{"iid":61,"project_id":5}]'
 ggate_mk() {   # <n>: MR hijau lengkap; ubah lewat G_SHA G_DESC G_LABELS G_SRC G_CLOSES G_NOTE G_AUTHOR G_SYSTEM G_PIPE G_EXTRA
   local n="$1" sha="${G_SHA:-$E40}" f="$FGFIX/glab-P_merge_requests_$1"
   jq -nc --argjson n "$n" --arg s "$sha" --arg d "${G_DESC-Closes #61}" --argjson l "${G_LABELS:-[]}" --argjson sp "${G_SRC:-5}" \
@@ -271,16 +278,16 @@ rm -f "$FGFIX/glab-P_repository_files_docs_2FWORKFLOW_md_raw.json"
 MP="$root/scripts/merge-pr.sh"
 fgrepo glm - gitlab; git clone -q --bare "$FG/glm" "$FG/glm-origin.git"; git -C "$FG/glm" remote add origin "file://$FG/glm-origin.git"   # origin lokal: --after membuktikan merge commit ada di origin/main
 TIP="$(git -C "$FG/glm" rev-parse main)"
-mkdir -p "$FG/bin2"; printf '%s\n' '#!/bin/sh' 'case "$*" in "mr merge"*--help*) ;; "mr merge "*) f="$FGFIX/glab-P_merge_requests_$3.json"; jq ".state=\"merged\"" "$f" > "$f.t" && mv "$f.t" "$f" ;; esac' "exec $FG/bin/glab \"\$@\"" > "$FG/bin2/glab"; chmod +x "$FG/bin2/glab"   # glab yang "merge"-nya benar-benar mengubah status MR
+mkdir -p "$FG/bin2"; printf '%s\n' '#!/bin/sh' 'case "$*" in "api -X PUT projects/"*"/merge_requests/"*"/merge "*) n="${4%/merge}"; f="$FGFIX/glab-P_merge_requests_${n##*/}.json"; jq ".state=\"merged\"" "$f" > "$f.t" && mv "$f.t" "$f" ;; esac' "exec $FG/bin/glab \"\$@\"" > "$FG/bin2/glab"; chmod +x "$FG/bin2/glab"   # glab yang PUT merge-nya benar-benar mengubah status MR
 gmp() { : > "$CALLS_ALL"; ( cd "$FG/glm" && PATH="$FG/bin2:$FG/bin:$PATH" GLAB_SHA_FLAG=1 bash "$MP" "$@" 2>&1 ); }
 ggate_mk 80; jq --arg t "$TIP" '.merge_commit_sha=$t' "$FGFIX/glab-P_merge_requests_80.json" > "$FG/x" && cp "$FG/x" "$FGFIX/glab-P_merge_requests_80.json"
 out="$(gmp 80 main --branch issue-61)"; rc=$?
-ok "merge-pr gitlab: gerbang lolos -> forge_pr_merge dengan sha dari baris ok:, lalu --after" "$rc|$(grep -c "^glab mr merge 80 --sha $E40 --auto-merge=false\$" "$CALLS_ALL")|$(grep -c '^gh ' "$CALLS_ALL")|$(grep -c '^ok: ' <<<"$out")" '0|1|0|2'
+ok "merge-pr gitlab: gerbang lolos -> forge_pr_merge dengan sha dari baris ok:, lalu --after" "$rc|$(grep -c "^glab api -X PUT .*/merge_requests/80/merge -f sha=$E40 -f should_remove_source_branch=false\$" "$CALLS_ALL")|$(grep -c '^gh ' "$CALLS_ALL")|$(grep -c '^ok: ' <<<"$out")" '0|1|0|2'
 G_NOTE=$'Laporan qa: lulus\nCommit: dddddddddddddddddddddddddddddddddddddddd' ggate_mk 81
 out="$(gmp 81 main --branch issue-61)"; rc=$?
-ok "merge-pr gitlab: gerbang menolak -> tanpa merge, exit 1, keluaran gerbang dicetak, tanpa panggilan gh (probe kuota)" "$rc|$(grep -cE '^glab mr merge|^glab api -X' "$CALLS_ALL")|$(grep -c '^GAGAL:' <<<"$out")|$(grep -c '^gh ' "$CALLS_ALL")" '1|0|1|0'
+ok "merge-pr gitlab: gerbang menolak -> tanpa merge, exit 1, keluaran gerbang dicetak, tanpa panggilan gh (probe kuota)" "$rc|$(grep -cE '^glab mr merge|^glab api -X (PUT|POST)' "$CALLS_ALL")|$(grep -c '^GAGAL:' <<<"$out")|$(grep -c '^gh ' "$CALLS_ALL")" '1|0|1|0'
 ggate_mk 82; out="$(GLAB_FAIL=merge_requests/82/notes gmp 82 main --branch issue-61)"; rc=$?
-ok "merge-pr gitlab: glab gagal baca -> gagal tertutup, tanpa merge, tanpa jalur lokal" "$rc|$(grep -cE '^glab mr merge' "$CALLS_ALL")|$(grep -c 'jalur merge lokal' <<<"$out")" '1|0|0'
+ok "merge-pr gitlab: glab gagal baca -> gagal tertutup, tanpa merge, tanpa jalur lokal" "$rc|$(grep -cE '^glab api -X PUT' "$CALLS_ALL")|$(grep -c 'jalur merge lokal' <<<"$out")" '1|0|0'
 fgrepo glq - gitlab; printf 'Forge: gitlab\nQuota mode: local\n' > "$FG/glq/docs/WORKFLOW.md"; git -C "$FG/glq" commit -qam q
 out="$( ( cd "$FG/glq" && : > "$CALLS_ALL"; PATH="$FG/bin:$PATH" bash "$MP" 5 main --branch issue-5 2>&1 ) )"; rc=$?
 ok "merge-pr gitlab: Quota mode: local tercatat di tujuan -> jalur local-merge.sh (tanpa gerbang/glab/gh)" "$rc|$(grep -c 'GAGAL' <<<"$out")|$(grep -c 'fetch origin' <<<"$out")|$(wc -l < "$CALLS_ALL" | tr -d ' ')" '1|1|1|0'

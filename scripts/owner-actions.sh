@@ -5,7 +5,8 @@
 # Catatan agen: komentar terbaru berawalan "owner-action: <tindakan> | <perintah> | <alasan>" pada issue/PR itu ikut sebagai catatan (ditulis orchestrator, lihat skill orchestrate).
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"; source "$here/ghx.sh"; source "$here/lib/ci-infra.sh"; source "$(dirname "$0")/lib/msg.sh"; source "$here/lib/forge.sh"
-fk="$(forge_kind 2>/dev/null)" || fk=github   # gitlab (#189): isu/MR dan catatan lewat forge; konflik/tak terdeteksi = jalur github seperti dulu
+forge_stop_on_conflict   # konflik Forge:/remote = berhenti (exit 2)
+fk="$(forge_kind 2>/dev/null)" || fk=github   # gitlab (#189): isu/MR dan catatan lewat forge; tak terdeteksi = jalur github seperti dulu
 d="${1:-.aicrew}"; mkdir -p "$d"; f="$d/owner-actions.md"
 command -v jq >/dev/null 2>&1 || { rm -f "$f"; exit 0; }   # tanpa jq tidak bisa menyusun; berkas basi tidak dibiarkan
 if ghx_local; then issues="$(ghx_issues open - 200 x)"; elif [ "$fk" = gitlab ]; then issues="$(forge_issues_snapshot open 2>/dev/null)"; else issues="$(gh issue list --state open --limit 200 --json number,title,labels 2>/dev/null)"; fi || { rm -f "$f"; exit 0; }   # gh gagal: jangan tinggalkan berkas basi

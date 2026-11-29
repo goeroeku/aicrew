@@ -65,3 +65,10 @@ Nama fungsi dan pembagian berkas; bentuk JSON normal yang tepat; cara menemukan 
 - **Deteksi** [saya]: `Forge:` yang bertentangan dengan host remote = galat, bukan peringatan. Host remote lebih dari satu atau `glab` belum login = galat dengan petunjuk mengisi `Forge:`.
 - **Label** [saya]: nama tanpa skop (`needs-security`, `owner-hold`, dst.) dipetakan 1:1; `forge_label_add` membuat label bila belum ada. Label `status::` hanya gelombang 4.
 - **Tes** [saya]: stub `glab` dan tes forge di berkas tes baru yang dipanggil `tests/run.sh` (bukan menambah berkas 424K itu); tes paritas katalog en/id yang ada tetap harus hijau.
+
+## Revisi setelah review akhir (2026-11-29)
+- `forge_pr_merge` bersifat posisional `<pr> <sha>` (bukan `--sha`). Di GitLab selalu lewat API `PUT .../merge` dengan `sha`, tanpa `merge_when_pipeline_succeeds`; hasil dibaca ulang (`state==merged` dan `sha==pin`) dan antrean auto-merge dibatalkan bila gagal.
+- Deteksi forge: GitLab hanya bila `glab auth status --hostname <host>` berhasil atau host = `GITLAB_HOST`; `Forge:` yang bertentangan dengan remote = galat (exit 2 di semua skrip; autopilot memakai kode keluar tersendiri).
+- Skrip di luar pohon autopilot (`tick-status.sh`, `issue-close.sh`, `label-remove.sh`, `awaiting-release.sh`, `release-*`, `board*`, `epic-link.sh`) keluar 2 di GitLab; `cleanup.sh` dilewati. Gelombang 4 menunggu keputusan pemilik.
+- Skill orchestrate/breakdown/kickoff memuat instruksi GitLab (`glab`) agar agen yang dijalankan autopilot tidak memakai `gh`.
+- Fungsi `forge_auth_ok`, `forge_issue_close`, `forge_issue_labels`, dan field `mergeable` di `forge_pr_view` tidak dibuat (tidak dibutuhkan jalur autopilot; YAGNI).

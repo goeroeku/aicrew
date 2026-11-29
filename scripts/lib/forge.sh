@@ -7,7 +7,7 @@
 . "$(dirname "${BASH_SOURCE[0]}")/msg.sh"
 _forge_norm() { sed -n 's/^[- ]*Forge: *//p' | head -1 | sed -nE 's/^([A-Za-z]+)([[:space:].,;(]|$).*/\1/p' | tr 'A-Z' 'a-z'; }
 _forge_decide() {   # <nilai Forge: atau kosong>: cetak github|gitlab; galat -> stderr: return 3 konflik, 2 tak terdeteksi
-  local v="$1" url host
+  local v="$1" url host gh_
   url="$(git remote get-url origin 2>/dev/null)"
   host="$(printf '%s' "$url" | sed -E 's#^[a-z+]+://([^@/]*@)?##; s#^[^@/]*@##; s#[:/].*##' | tr 'A-Z' 'a-z')"
   case "$v" in github|gitlab) ;; *) v="" ;; esac   # nilai tak dikenal = tak diisi (jatuh ke deteksi remote)
@@ -18,7 +18,9 @@ _forge_decide() {   # <nilai Forge: atau kosong>: cetak github|gitlab; galat -> 
     echo "$v"; return 0
   fi
   if [ "$host" = github.com ]; then echo github; return 0; fi
-  if [ -n "$host" ] && glab auth status >/dev/null 2>&1; then echo gitlab; return 0; fi
+  # gitlab: host == GITLAB_HOST, atau glab login KHUSUS ke host ini (bukan sekadar login ke host lain: GitHub Enterprise tak boleh terdeteksi gitlab)
+  gh_="$(printf '%s' "${GITLAB_HOST:-}" | sed -E 's#^[a-z]+://##; s#/.*##' | tr 'A-Z' 'a-z')"
+  if [ -n "$host" ] && { [ "$host" = "$gh_" ] || glab auth status --hostname "$host" >/dev/null 2>&1; }; then echo gitlab; return 0; fi
   msg forge.undetected "$host" >&2; echo >&2; return 2
 }
 forge_kind() {
@@ -30,6 +32,10 @@ forge_kind() {
   _forge_decide "$v"
 }
 forge_kind_committed() { _forge_decide "$(git show "refs/heads/$1:docs/WORKFLOW.md" 2>/dev/null | _forge_norm)"; }
+forge_stop_on_conflict() {   # panggil LANGSUNG (bukan di $(...)): konflik Forge:/remote (rc 3) = cetak pesan lalu exit 2; tak terdeteksi tetap lolos (github seperti dulu)
+  local rc=0; forge_kind >/dev/null 2>&1 || rc=$?
+  [ "$rc" != 3 ] || { forge_kind >/dev/null || true; exit 2; }   # `|| true`: pemanggil boleh memakai set -e
+}
 forge_require_github() {
   local out rc=0; out="$(forge_kind 2>/dev/null)" || rc=$?   # stdout saja: stderr tak boleh ikut ke nilai yang dibandingkan (gagal terbuka)
   [ "$rc" = 3 ] && { forge_kind >/dev/null; exit 2; }        # konflik: cetak pesannya ke stderr
@@ -123,6 +129,9 @@ forge_closing_issues() {   # <pr> -> satu nomor isu per baris; gitlab: closes_is
   if [ "$k" = gitlab ]; then
     p="$(forge_pid)" && [ -n "$p" ] || return 1
     o="$(_fg_arr _fg_gl --paginate "projects/$p/merge_requests/$1/closes_issues?per_page=100")" || return 1
+    # isu dari proyek lain (lintas-proyek) tak boleh dipakai nomornya (iid bertabrakan): project_id wajib sama dengan proyek target MR, selain itu gagal tertutup
+    d="$(_fg_obj _fg_gl "projects/$p/merge_requests/$1")" || return 1
+    jq -e --argjson d "$d" '($d.target_project_id != null) and all(.[]; .project_id == $d.target_project_id)' <<<"$o" >/dev/null 2>&1 || return 1
     o="$(jq -r '.[].iid' <<<"$o")" || return 1
     if [ -z "$o" ]; then d="$(forge_pr_view "$1")" || return 1; d="$(jq -r .body <<<"$d")" || return 1
       o="$(grep -Eio '(^|[^[:alnum:]_])(close[sd]?|fix(e[sd])?|resolve[sd]?):? +#[0-9]+' <<<"$d" | grep -Eo '[0-9]+$' | sort -un || true)"; fi
@@ -170,17 +179,14 @@ forge_ci_status() {   # <pr> [head-sha; dipakai di gitlab] -> green|red|pending|
   case "$(forge_kind)" in github) _fg_ci_github "$1" ;; gitlab) _fg_ci_gitlab "$@" ;; *) return 1 ;; esac
 }
 forge_pr_merge() {   # <pr> <sha>: merge commit biasa, hanya bila head == sha; tanpa squash/auto-merge/"when pipeline succeeds". Gagal -> exit 1, tanpa percobaan longgar.
-  local k p h mr; k="$(forge_kind)" || return 1
+  local k p mr; k="$(forge_kind)" || return 1
   if [ "$k" = gitlab ]; then
     p="$(forge_pid)" && [ -n "$p" ] || return 1
-    h="$(glab mr merge --help 2>&1)"
-    if grep -q -- '--sha' <<<"$h"; then
-      # glab baru bisa menyalakan auto-merge secara bawaan: matikan eksplisit bila flag ada
-      if grep -q -- '--auto-merge' <<<"$h"; then glab mr merge "$1" --sha "$2" --auto-merge=false >/dev/null; else glab mr merge "$1" --sha "$2" >/dev/null; fi
-    else glab api -X PUT "projects/$p/merge_requests/$1/merge" -f "sha=$2" >/dev/null; fi || { msg forge.merge_failed "$1" "$2" >&2; echo >&2; return 1; }
-    # rc 0 belum bukti merge (bisa hanya antre "merge when pipeline succeeds"): baca ulang, wajib merged dan sha == pin
+    # selalu lewat API (bukan `glab mr merge`: dapat mengantre auto-merge, bawaan --when-pipeline-succeeds di glab lama, dan memilih repo dari urutan remote-nya sendiri): PUT dengan sha pin, tanpa merge_when_pipeline_succeeds
+    glab api -X PUT "projects/$p/merge_requests/$1/merge" -f "sha=$2" -f should_remove_source_branch=false >/dev/null || { msg forge.merge_failed "$1" "$2" >&2; echo >&2; return 1; }
+    # rc 0 belum bukti merge: baca ulang, wajib merged dan sha == pin; bila tidak, batalkan antrean auto-merge (kegagalannya diabaikan) lalu gagal
     mr="$(_fg_obj _fg_gl "projects/$p/merge_requests/$1")" && jq -e --arg s "$2" '.state == "merged" and .sha == $s' <<<"$mr" >/dev/null 2>&1 \
-      || { msg forge.merge_failed "$1" "$2" >&2; echo >&2; return 1; }
+      || { glab api -X POST "projects/$p/merge_requests/$1/cancel_merge_when_pipeline_succeeds" >/dev/null 2>&1 || true; msg forge.merge_failed "$1" "$2" >&2; echo >&2; return 1; }
   else gh pr merge "$1" --merge --match-head-commit "$2" >/dev/null || { msg forge.merge_failed "$1" "$2" >&2; echo >&2; return 1; }; fi
 }
 

@@ -77,3 +77,5 @@ so the discussion context is not re-read on every execution call.
 
 ## Quota mode: local
 When `docs/WORKFLOW.md` says `Quota mode: local`, create the issues with `bash ${CLAUDE_PLUGIN_ROOT}/scripts/issue.sh create --title <title> --body-file <file> --label risk:L1 [--label <role label>] [--parent <n>]` (prints the issue number) instead of `gh issue create` or the API; labels, comments and closing go through `issue.sh label|comment|close`. Blocking relations and the `Expected to touch` lines stay in the issue body as usual; an epic is an issue labelled `epic` with a checklist. Do not call `epic-link.sh` or the board scripts in this mode.
+
+When `docs/WORKFLOW.md` says `Forge: gitlab`, create the issues with `glab issue create --title "<title>" --description "<body>" --label "<l1>,<l2>"` (create missing labels first: `bash -c '. "$1/scripts/lib/forge.sh"; shift; "$@"' _ "${CLAUDE_PLUGIN_ROOT}" forge_label_add <issue> <label>` creates them on first use); read issues back with `glab issue list`. Keep `Closes #N` lines and `blocked-by` text exactly as for GitHub.

@@ -7,6 +7,7 @@ if ghx_local; then   # mode lokal: isu dan komentar dari store
     printf '#%s\t%s\n' "$n" "$(ls_comments "$n" | jq -r '[.[]|(.body // "")|select(startswith("blocked:") or startswith("blocked-by-permission:"))]|last // "blocked: -"|split("\n")[0]|sub("^blocked: *";"")|.[0:300]')"
   done; exit 0
 fi
+forge_stop_on_conflict
 if [ "$(forge_kind 2>/dev/null)" = gitlab ]; then   # gitlab (#189): isu berlabel blocked + catatan terakhir lewat forge; gagal baca = exit 1 (bukan daftar kosong)
   nums="$(forge_issue_list --state open --label blocked | jq -r '.[].number')" || exit 1
   for n in $nums; do

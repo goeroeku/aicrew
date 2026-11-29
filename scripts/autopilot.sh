@@ -9,7 +9,7 @@
 # Watchdog idle (#48): AICREW_IDLE_LIMIT/--idle-limit (bawaan 1800 dtk; 0 = mati), AICREW_ROUND_TIMEOUT/--round-timeout (bawaan 0 = mati), AICREW_IDLE_POLL (30), AICREW_IDLE_IGNORE (pembantu yang tak dihitung sibuk),
 #   AICREW_IDLE_GRACE (30) dan AICREW_TERM_GRACE (60): masa tenggang SIGINT -> SIGTERM, AICREW_TRANSCRIPT_DIR (menimpa ~/.claude/projects/<cwd>). Status kesehatan: .aicrew/autopilot.json. Wrapper AICREW_CLAUDE wajib `exec claude ...`.
 # Exit: 0 semua issue selesai, 1 error beruntun, 2 buntu (tanpa kemajuan), 6 autopilot already running in this repo (lock .aicrew/autopilot.lock, #115) atau backend (gh/glab) tidak terbaca 5 kali beruntun (sementara, bukan keadaan issue: autostart mencoba lagi di tick berikutnya), 5 masih buntu (start ulang dengan keadaan issue/PR sama seperti saat berhenti buntu terakhir; tidak ada putaran dijalankan, --retry-stuck memaksa), 3 hanya tersisa menunggu owner (needs-principal, atau PR terbuka menunggu merge: dipantau murah lewat gh, tanpa claude,
-#   sampai ada perubahan atau --wait-max), 4 batas total.
+#   sampai ada perubahan atau --wait-max), 4 batas total, 7 Forge: di docs/WORKFLOW.md bertentangan dengan host remote origin (konflik forge, #189; bukan buntu: perbaiki Forge: atau remote).
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
 source "$here/lib/msg.sh"
@@ -73,7 +73,7 @@ ci_infra_blocked() { local repo prs pn sha
   while IFS=$'\t' read -r pn sha; do [ -n "$pn" ] && ci_infra_line "$repo" "$sha" >/dev/null && return 0; done < <(jq -r '.[]?|select(.isDraft==false and .isCrossRepository==false and (.headRefName|test("^issue-[0-9]+$")))|"\(.number)\t\(.headRefOid)"' <<<"$prs" 2>/dev/null)
   return 1; }
 # GitLab (#189): isu/MR dibaca lewat forge (REST glab; tingkat kuota GraphQL/REST ghx tak berlaku). Bentuk data sama dengan keluaran ghx_*; `Quota mode: local` tetap menang. Github: jalur ghx_* tak berubah.
-fk="$(forge_kind 2>/dev/null)"; case $? in 0) ;; 3) forge_kind >/dev/null; exit 2 ;; *) fk=github ;; esac   # konflik Forge:/remote = berhenti; tak terdeteksi (tanpa remote) = github seperti dulu
+fk="$(forge_kind 2>/dev/null)"; case $? in 0) ;; 3) forge_kind >/dev/null; exit 7 ;; *) fk=github ;; esac   # konflik Forge:/remote = berhenti (exit 7, bukan 2 = buntu); tak terdeteksi (tanpa remote) = github seperti dulu
 if [ "$fk" = gitlab ] && ! ghx_local; then
   ghx_issues() { forge_issues_snapshot "$1"; }   # <open|all> - <batas> <kolom>: batas/kolom diabaikan (seluruh halaman, bentuk gh)
   ghx_prs() { forge_prs_snapshot "$1"; }
