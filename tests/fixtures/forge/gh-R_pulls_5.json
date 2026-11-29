@@ -1,0 +1,1 @@
+{"number":5,"state":"closed","merged_at":"2026-01-01T00:00:00Z","head":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","ref":"issue-5","repo":{"full_name":"o/r"}},"base":{"ref":"main","repo":{"full_name":"o/r"}},"draft":false,"body":"Closes #3","labels":[{"name":"needs-qa"}]}

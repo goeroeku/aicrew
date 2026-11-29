@@ -156,6 +156,7 @@ msg_en() {
     forge.undetected) printf 'cannot detect the forge from the origin remote (host: %s); set Forge: github|gitlab in docs/WORKFLOW.md (for GitLab, log in with glab auth login)' "$@" ;;
     backend.gitlab_unsupported) printf '%s: not available on GitLab (it needs GitHub)' "$@" ;;
     forge.glab_unreadable) printf 'cannot read glab output: %s' "$@" ;;
+    forge.merge_failed) printf 'merge of #%s failed or head is not %s (nothing merged)' "$@" ;;
     backend.local_only) printf 'issue.sh works only with Quota mode: local (set it in docs/WORKFLOW.md)' ;;
     local.needs_owner) printf 'issue #%s needs the owner (waiting): %s. Owner, in a terminal: bash scripts/owner-local.sh approve %s' "$@" ;;
     local.dirty_tree) printf 'the main checkout has uncommitted changes to tracked files; commit or stash them first (waiting)' ;;

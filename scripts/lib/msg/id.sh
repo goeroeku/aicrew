@@ -156,6 +156,7 @@ msg_id() {
     forge.undetected) printf 'forge tidak terdeteksi dari remote origin (host: %s); isi Forge: github|gitlab di docs/WORKFLOW.md (untuk GitLab, login dulu dengan glab auth login)' "$@" ;;
     backend.gitlab_unsupported) printf '%s: tidak tersedia di GitLab (butuh GitHub)' "$@" ;;
     forge.glab_unreadable) printf 'keluaran glab tak terbaca: %s' "$@" ;;
+    forge.merge_failed) printf 'merge #%s gagal atau head bukan %s (tidak ada yang digabung)' "$@" ;;
     backend.local_only) printf 'issue.sh hanya untuk Quota mode: local (atur di docs/WORKFLOW.md)' ;;
     local.needs_owner) printf 'isu #%s butuh pemilik (menunggu): %s. Pemilik, di terminal: bash scripts/owner-local.sh approve %s' "$@" ;;
     local.dirty_tree) printf 'checkout utama punya perubahan berkas terlacak yang belum di-commit; commit atau stash dulu (menunggu)' ;;
