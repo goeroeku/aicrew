@@ -462,6 +462,8 @@ msg_id() {
     resume.issues_repo_unknown) printf 'issue tak terbaca (GraphQL gagal dan repo tak dapat ditentukan)' ;;
     resume.issues_unreadable) printf 'issue tak terbaca (GraphQL dan REST gagal)' ;;
     resume.prs_unreadable) printf 'PR tak terbaca (REST gagal)' ;;
+    resume.forge_issues_unreadable) printf 'issue tak terbaca (glab gagal)' ;;
+    resume.forge_prs_unreadable) printf 'MR tak terbaca (glab gagal)' ;;
     wtissue.usage) printf 'pakai: worktree-for-issue.sh <issue-number> [--ensure <path> <basis>]' ;;
     wtissue.usage_ensure) printf 'pakai: ... --ensure <path> <basis>' ;;
     wtissue.unsafe_work) printf 'worktree-for-issue: issue-%s punya kerja %s di %s (%s); lanjutkan di sana, jangan buat worktree baru di sampingnya' "$@" ;;
