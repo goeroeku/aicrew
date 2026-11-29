@@ -3740,4 +3740,6 @@ for l in en id; do
   ok "katalog (#64 sisa): $l: argumen tak dikenal (baseline-scan, board) dan habis waktu lock" "$(grep -c -F -- "$m1" <<<"$o1")|$(grep -c -F -- "$m2" <<<"$o2")|$(grep -c -F -- "$m3" <<<"$o3")" '1|1|1'
 done
 
+. tests/forge.sh
+
 [ "$fails" = 0 ] && echo "SEMUA LULUS" || { echo "$fails GAGAL"; exit 1; }

@@ -152,6 +152,10 @@ msg_id() {
     local.test_config) printf 'konfigurasi tes/build/CI berubah (%s); butuh gerbang GitHub (menunggu)' "$@" ;;
     local.default_unknown) printf 'remote tidak melaporkan cabang bawaannya; tujuan tak dapat diverifikasi (menunggu)' ;;
     backend.local_unsupported) printf '%s: tidak tersedia pada Quota mode: local (butuh GitHub)' "$@" ;;
+    forge.conflict) printf 'Forge: %s di docs/WORKFLOW.md bertentangan dengan host remote origin (%s)' "$@" ;;
+    forge.undetected) printf 'forge tidak terdeteksi dari remote origin (host: %s); isi Forge: github|gitlab di docs/WORKFLOW.md (untuk GitLab, login dulu dengan glab auth login)' "$@" ;;
+    backend.gitlab_unsupported) printf '%s: tidak tersedia di GitLab (butuh GitHub)' "$@" ;;
+    forge.glab_unreadable) printf 'keluaran glab tak terbaca: %s' "$@" ;;
     backend.local_only) printf 'issue.sh hanya untuk Quota mode: local (atur di docs/WORKFLOW.md)' ;;
     local.needs_owner) printf 'isu #%s butuh pemilik (menunggu): %s. Pemilik, di terminal: bash scripts/owner-local.sh approve %s' "$@" ;;
     local.dirty_tree) printf 'checkout utama punya perubahan berkas terlacak yang belum di-commit; commit atau stash dulu (menunggu)' ;;

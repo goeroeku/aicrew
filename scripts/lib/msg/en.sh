@@ -152,6 +152,10 @@ msg_en() {
     local.test_config) printf 'test/build/CI configuration changed (%s); it needs the GitHub gate (waiting)' "$@" ;;
     local.default_unknown) printf 'the remote did not report its default branch; cannot verify the target (waiting)' ;;
     backend.local_unsupported) printf '%s: not available in Quota mode: local (it needs GitHub)' "$@" ;;
+    forge.conflict) printf 'Forge: %s in docs/WORKFLOW.md conflicts with the origin remote host (%s)' "$@" ;;
+    forge.undetected) printf 'cannot detect the forge from the origin remote (host: %s); set Forge: github|gitlab in docs/WORKFLOW.md (for GitLab, log in with glab auth login)' "$@" ;;
+    backend.gitlab_unsupported) printf '%s: not available on GitLab (it needs GitHub)' "$@" ;;
+    forge.glab_unreadable) printf 'cannot read glab output: %s' "$@" ;;
     backend.local_only) printf 'issue.sh works only with Quota mode: local (set it in docs/WORKFLOW.md)' ;;
     local.needs_owner) printf 'issue #%s needs the owner (waiting): %s. Owner, in a terminal: bash scripts/owner-local.sh approve %s' "$@" ;;
     local.dirty_tree) printf 'the main checkout has uncommitted changes to tracked files; commit or stash them first (waiting)' ;;
