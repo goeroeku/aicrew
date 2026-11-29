@@ -10,6 +10,7 @@
 # Mode lokal (Quota mode: local): PR dari cabang issue-<n>, vonis dari komentar isu lokal, ci '-'.
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"; source "$here/ghx.sh"; source "$here/lib/msg.sh"
+source "$here/lib/forge.sh"; forge_require_github tick-status.sh   # gitlab: keluar 2; tak ada di pohon autopilot (#189)
 hdr=0; gate=""
 while [ $# -gt 0 ]; do case "$1" in --header) hdr=1; shift ;; --gate) gate="${2:-}"; shift $(( $# < 2 ? $# : 2 )) ;; *) echo "$(msg tick.usage)" >&2; exit 64 ;; esac; done
 [ -z "$gate" ] || [[ "$gate" =~ ^[A-Za-z0-9._][A-Za-z0-9._/-]*$ ]] || { echo "$(msg tick.usage)" >&2; exit 64; }

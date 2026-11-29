@@ -8,6 +8,7 @@ set -euo pipefail
 source "$(dirname "$0")/ghx.sh"  # cadangan REST saat GraphQL kena batas
 source "$(dirname "$0")/lib/msg.sh"
 ghx_require_github epic-link.sh
+source "$(dirname "$0")/lib/forge.sh"; forge_require_github epic-link.sh   # gitlab: keluar 2 (#189; gelombang 4 menunggu pemilik)
 repo="$(ghx_repo)"
 if [ "${1:-}" = "--check" ]; then
   epics="$(ghx_issues open epic 100 number,body)"; orphan=0

@@ -58,7 +58,7 @@ Release-candidate report (`release-report.sh`):
 ```
 
 ## 📦 Requirements
-- Claude Code, `git`, `jq`, and `gh` (logged in; GitHub backend). GitLab (`glab`) is only partly supported.
+- Claude Code, `git`, `jq`, and `gh` (logged in; GitHub backend). GitLab (`glab`, logged in) is supported for the autopilot path: set `Forge: gitlab` in `docs/WORKFLOW.md` (or let it be detected from the remote). The GitHub Projects board, epics (sub-issues) and release reports are GitHub-only for now and exit with a clear message on GitLab.
 - Optional: `codex` (the senior-coder writes code through Codex; otherwise Claude subagents are used; `scripts/codex-probe.sh`, `codex-prompt.sh` and `codex-result.sh` probe, feed the issue and fall back to a Claude subagent on an empty diff), the `gh` `project` scope (kanban), `caffeinate` (macOS, keeps the Mac awake during autopilot).
 
 ## 🚀 Install and try

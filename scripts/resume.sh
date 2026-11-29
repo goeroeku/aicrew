@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# aicrew resume: klasifikasikan issue yang ditinggal sesi sebelumnya (limit/mati) dari FAKTA, bukan ingatan. GitHub/gh saja.
+# aicrew resume: klasifikasikan issue yang ditinggal sesi sebelumnya (limit/mati) dari FAKTA, bukan ingatan. GitHub (gh) atau GitLab (glab) lewat lapisan forge (lib/forge.sh, #189).
 # Cabang/PR dicari lewat nomor issue: issue-N atau issue-N-<sufiks> (#78).
 # Keluaran per issue (TSV): <issue> <aksi> <detail> <aksi-lama>. Kolom 4 = nama lama aksi (alias usang, tersedia sepanjang 1.x; boleh diabaikan). Aksi:
 #   finish-merge   PR sudah MERGED tapi label/kartu belum diperbarui -> pr-merge-check --after, label di-integrasi, kartu
@@ -11,11 +11,15 @@
 set -u
 act() { printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4"; }   # alias-usang: argumen ke-4 adalah nama lama aksi
 source "$(dirname "$0")/ghx.sh"
-source "$(dirname "$0")/lib/msg.sh"; source "$(dirname "$0")/ghx.sh"
+source "$(dirname "$0")/lib/msg.sh"; source "$(dirname "$0")/ghx.sh"; source "$(dirname "$0")/lib/forge.sh"
+fk="$(forge_kind 2>/dev/null)"; case $? in 0) ;; 3) forge_kind >/dev/null; exit 2 ;; *) fk=github ;; esac   # konflik Forge:/remote = berhenti; tak terdeteksi (mis. tanpa remote) = jalur github seperti sebelum forge
 # GraphQL (gh issue list / gh pr list) habis: jalur REST (gh api) dengan bentuk data sama; gagal keduanya = galat, bukan "tidak ada issue" (#113)
 rest=0; pj="[]"; readfail=""
 resume_fail() { readfail=1; [ -t 2 ] || [ -n "${AICREW_VERBOSE:-}" ] && echo "resume: $1" >&2; ij="[]"; }   # sem: bisu bila stderr bukan terminal (keluaran TSV dibaca mesin), kecuali AICREW_VERBOSE
 if ghx_local; then ij="$(ghx_issues open - 200 x)"; pj="$(ghx_prs all 200 x)"; rest=1   # Quota mode: local: isu dan PR dari store/cabang
+elif [ "$fk" = gitlab ]; then   # gitlab: hanya REST glab (tingkat kuota GraphQL tak berlaku); bentuk data sama dengan jalur REST github; gagal baca = galat
+  ij="$(forge_issues_snapshot open 2>/dev/null)" || resume_fail "$(msg resume.forge_issues_unreadable)"
+  [ -n "$readfail" ] || { pj="$(forge_prs_snapshot all 2>/dev/null)" && rest=1 || resume_fail "$(msg resume.forge_prs_unreadable)"; }
 else
 ij="$(gh issue list --state open --limit 200 --json number,labels 2>/dev/null)" || {
   repo="$(ghx_repo 2>/dev/null)"; [ -n "$repo" ] || resume_fail "$(msg resume.issues_repo_unknown)"
@@ -46,7 +50,12 @@ for n in $(jq -r '.[] | select(.labels|map(.name)|((index("in-progress") or inde
 done
 # issue yang menunggu rilis ke cabang bawaan (REST; PR dikecualikan)
 source "$(dirname "$0")/ghx.sh"
-if ! ghx_local && repo="$(ghx_repo 2>/dev/null)" && [ -n "$repo" ]; then
+if ! ghx_local && [ "$fk" = gitlab ]; then
+  for wl in $(bash "$(dirname "$0")/label.sh" waiting --all); do
+    forge_issue_list --state open --label "$wl" 2>/dev/null \
+      | jq -r '.[]|"\(.number)\tcheck-release\tmenunggu rilis ke cabang bawaan\tperiksa-rilis"' 2>/dev/null || true   # alias-usang
+  done | sort -u
+elif ! ghx_local && repo="$(ghx_repo 2>/dev/null)" && [ -n "$repo" ]; then
   for wl in $(bash "$(dirname "$0")/label.sh" waiting --all); do
     gh api "repos/$repo/issues?state=open&labels=$wl&per_page=100" 2>/dev/null \
       | jq -r '.[]|select(.pull_request==null)|"\(.number)\tcheck-release\tmenunggu rilis ke cabang bawaan\tperiksa-rilis"' 2>/dev/null || true   # alias-usang

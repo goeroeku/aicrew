@@ -5,6 +5,7 @@
 # Mode lokal: lewat store (aturan penolakan sama). Kuota REST habis: penutupan diantre (backend-sync.sh) bila status bertahan aktif.
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"; source "$here/ghx.sh"; source "$here/lib/msg.sh"
+source "$here/lib/forge.sh"; forge_require_github issue-close.sh   # gitlab: keluar 2; tak ada di pohon autopilot (#189)
 n="${1:-}"; shift || true; c=""
 [[ "$n" =~ ^[0-9]+$ ]] || { echo "$(msg issueclose.usage)" >&2; exit 64; }
 while [ $# -gt 0 ]; do case "$1" in --comment) c="${2-}"; shift $(( $# < 2 ? $# : 2 )) ;; *) echo "$(msg issueclose.usage)" >&2; exit 64 ;; esac; done

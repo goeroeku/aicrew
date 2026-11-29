@@ -90,6 +90,12 @@ msg_id() {
     gate.sched_inactive_until_default) printf 'alur terjadwal %s tidak aktif sampai ada di cabang bawaan (%s)' "$@" ;;
     gate.missing_release_note) printf 'PR tanpa baris '\''Release note:'\'' (docs/WORKFLOW.md di %s memakai CHANGELOG.md); tulis '\''Release note: <Added|Changed|Fixed|Security> - <teks>'\'' atau '\''Release note: -'\'' bila internal' "$@" ;;
     gate.passed) printf 'gerbang lolos untuk head %s. Merge dengan: gh pr merge %s --match-head-commit %s' "$@" ;;
+    gate.passed_gl) printf 'gerbang lolos untuk head %s (MR !%s). Merge dengan: merge-pr.sh (dipin ke sha %s)' "$@" ;;
+    gate.fork_mr) printf 'MR !%s berasal dari proyek lain (fork); tidak di-merge otomatis' "$@" ;;
+    gate.no_closing_issue) printf 'MR !%s tanpa isu penutup (closes_issues kosong, deskripsi tanpa "Closes #N")' "$@" ;;
+    gate.ci_none) printf 'tidak ada pipeline untuk head %s (kosong, skipped, atau bukan untuk head ini); CI harus hijau' "$@" ;;
+    gate.ci_status_unreadable) printf 'status pipeline untuk head %s tak terbaca' "$@" ;;
+    gate.raw_unreadable) printf 'gagal membaca %s di %s (REST)' "$@" ;;
     autopilot.unknown_arg) printf 'argumen tak dikenal: %s' "$@" ;;
     autopilot.already_running) printf 'autopilot already running (pid %s, started %s)' "$@" ;;
     autopilot.lock_failed) printf 'autopilot: cannot take lock %s' "$@" ;;
@@ -152,6 +158,11 @@ msg_id() {
     local.test_config) printf 'konfigurasi tes/build/CI berubah (%s); butuh gerbang GitHub (menunggu)' "$@" ;;
     local.default_unknown) printf 'remote tidak melaporkan cabang bawaannya; tujuan tak dapat diverifikasi (menunggu)' ;;
     backend.local_unsupported) printf '%s: tidak tersedia pada Quota mode: local (butuh GitHub)' "$@" ;;
+    forge.conflict) printf 'Forge: %s di docs/WORKFLOW.md bertentangan dengan host remote origin (%s)' "$@" ;;
+    forge.undetected) printf 'forge tidak terdeteksi dari remote origin (host: %s); isi Forge: github|gitlab di docs/WORKFLOW.md (untuk GitLab, login dulu dengan glab auth login)' "$@" ;;
+    backend.gitlab_unsupported) printf '%s: tidak tersedia di GitLab (butuh GitHub)' "$@" ;;
+    forge.glab_unreadable) printf 'keluaran glab tak terbaca: %s' "$@" ;;
+    forge.merge_failed) printf 'merge #%s gagal atau head bukan %s (tidak ada yang digabung)' "$@" ;;
     backend.local_only) printf 'issue.sh hanya untuk Quota mode: local (atur di docs/WORKFLOW.md)' ;;
     local.needs_owner) printf 'isu #%s butuh pemilik (menunggu): %s. Pemilik, di terminal: bash scripts/owner-local.sh approve %s' "$@" ;;
     local.dirty_tree) printf 'checkout utama punya perubahan berkas terlacak yang belum di-commit; commit atau stash dulu (menunggu)' ;;
@@ -451,6 +462,8 @@ msg_id() {
     resume.issues_repo_unknown) printf 'issue tak terbaca (GraphQL gagal dan repo tak dapat ditentukan)' ;;
     resume.issues_unreadable) printf 'issue tak terbaca (GraphQL dan REST gagal)' ;;
     resume.prs_unreadable) printf 'PR tak terbaca (REST gagal)' ;;
+    resume.forge_issues_unreadable) printf 'issue tak terbaca (glab gagal)' ;;
+    resume.forge_prs_unreadable) printf 'MR tak terbaca (glab gagal)' ;;
     wtissue.usage) printf 'pakai: worktree-for-issue.sh <issue-number> [--ensure <path> <basis>]' ;;
     wtissue.usage_ensure) printf 'pakai: ... --ensure <path> <basis>' ;;
     wtissue.unsafe_work) printf 'worktree-for-issue: issue-%s punya kerja %s di %s (%s); lanjutkan di sana, jangan buat worktree baru di sampingnya' "$@" ;;

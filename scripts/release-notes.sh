@@ -10,6 +10,7 @@
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"; source "$here/ghx.sh"; source "$here/lib/msg.sh"
 ghx_require_github release-notes.sh
+source "$(dirname "$0")/lib/forge.sh"
 # badan PR -> "Kategori<TAB>teks" | "BEHAVIOR<TAB>teks" | "INTERNAL" | "BAD<TAB>teks"; \r dibuang, blok kode dan komentar HTML diabaikan
 parse_body() {
   tr -d '\r' | awk '
@@ -38,6 +39,7 @@ parse_body() {
 }
 # --parse-body: baca badan PR dari stdin dan cetak hasil urai (dipakai gerbang pr-merge-check.sh; satu sumber aturan)
 [ "${1:-}" != "--parse-body" ] && [ "${1:-}" != "--parse-badan" ] || { parse_body; exit 0; }
+forge_require_github release-notes.sh   # gitlab: keluar 2 (#189; gelombang 4 menunggu pemilik); --parse-body (murni teks, dipakai gerbang) tetap jalan di kedua forge
 versi=""; sejak=""; tanggal=""; mode=cetak
 while [ $# -gt 0 ]; do case "$1" in
   --version|--versi) versi="${2:-}"; shift 2 ;; --since|--sejak) sejak="${2:-}"; shift 2 ;; --date|--tanggal) tanggal="${2:-}"; shift 2 ;;

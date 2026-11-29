@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# aicrew pr-merge-check: cegah merge PR bertumpuk tersasar (GitHub/gh saja).
+# aicrew pr-merge-check: cegah merge PR bertumpuk tersasar (GitHub lewat gh; GitLab lewat lib/forge.sh, #189).
 #   pr-merge-check.sh <pr> <cabang-tujuan>          sebelum merge: exit 1 bila basis PR != tujuan, atau PR/issue yang ditutupnya
 #                                                   berlabel needs-security/needs-perf tanpa laporan lulus untuk head PR (waiver owner bercakupan perf atau rahasia)
 #                                                   PR yang menyentuh package-lock.json/go.mod/requirements*.txt juga diperiksa CVE-nya (paket baru/berubah; waiver owner (cve))
@@ -11,6 +11,7 @@ unset GHX_PERSIST  # dan tidak memakai status kuota bertahan milik autopilot (#1
 source "$(dirname "$0")/lib/grants.sh"  # izin sementara terstruktur (#61)
 source "$(dirname "$0")/ghx.sh"  # ghx_repo, ghx_gql, ghx_explain_limit; semua bacaan gerbang lewat REST, kecuali closingIssuesReferences (#113)
 source "$(dirname "$0")/lib/msg.sh"
+source "$(dirname "$0")/lib/forge.sh"  # backend github|gitlab (#189): di gitlab semua bacaan data lewat forge_*, aturan gerbang di bawah satu-satunya
 # gh >= 2.10x mencetak blok "hint: ... gh event listen" di stderr pada `gh api .../pulls/N`; buang blok itu supaya vonis gerbang tidak tenggelam (#161). Galat lain tetap utuh.
 gh() { local ef rc=0; ef="$(mktemp "${TMPDIR:-/tmp}/pmc.err.XXXXXX")"; command gh "$@" 2>"$ef" || rc=$?
   # merge-pr.sh (#159 tahap 3): catat apakah panggilan gh TERAKHIR gagal karena batas kuota; fail() memakainya. Tanpa AICREW_GATE_QUOTA_FILE tidak ada efek.
@@ -18,9 +19,29 @@ gh() { local ef rc=0; ef="$(mktemp "${TMPDIR:-/tmp}/pmc.err.XXXXXX")"; command g
   awk '/^hint: if you need to wait for this pull request/{skip=1;next} skip&&/^[ \t]/{next} {skip=0;print}' "$ef" >&2; rm -f "$ef"; return "$rc"; }
 export -f gh   # skrip bash anak (workflow.sh, baseline-scan, cve-check) memanggil gh juga; fungsi yang diekspor ikut menyaring hint-nya
 pr="${1:?pr}"; dst="${2:?cabang-tujuan}"
-fail() { if [ -n "${AICREW_GATE_QUOTA_FILE:-}" ] && [ "$(cat "$AICREW_GATE_QUOTA_FILE.last" 2>/dev/null)" = limit ]; then echo limit > "$AICREW_GATE_QUOTA_FILE"; fi; echo "GAGAL: $*"; ghx_explain_limit; ghx_explain_rest_limit; exit 1; }  # fail-closed; bila penyebabnya batas GraphQL, jelaskan dan beri jam reset
+fail() { if [ -n "${AICREW_GATE_QUOTA_FILE:-}" ] && [ "$(cat "$AICREW_GATE_QUOTA_FILE.last" 2>/dev/null)" = limit ]; then echo limit > "$AICREW_GATE_QUOTA_FILE"; fi; echo "GAGAL: $*"; if [ "${fk:-github}" = github ]; then ghx_explain_limit; ghx_explain_rest_limit; fi; exit 1; }  # fail-closed; bila penyebabnya batas GraphQL, jelaskan dan beri jam reset
+# forge keputusan merge dibaca dari WORKFLOW.md TERCATAT di cabang tujuan (bukan env/berkas kerja yang bisa diubah agen); konflik Forge: vs remote = tolak.
+# Tak terdeteksi = perilaku lama (gerbang dulu khusus github): bila ternyata bukan github, bacaan gh gagal dan gerbang menolak.
+fk=github; fkout="$(forge_kind_committed "$dst" 2>/dev/null)"; frc=$?   # stdout saja untuk nilai; stderr (pesan konflik) hanya dicetak saat gagal
+case "$frc" in 0) fk="$fkout" ;; 2) fk=github ;; *) fail "$(forge_kind_committed "$dst" 2>&1 >/dev/null)" ;; esac
+export AICREW_FORGE="$fk"   # forge_* di bawah memakai nilai yang sama dengan keputusan ini (bukan env yang diwariskan)
+# bacaan yang berbeda per forge; github mempertahankan panggilan gh persis seperti sebelumnya (tes gerbang lama mengunci perilakunya)
+issue_labels() { if [ "$fk" = github ]; then gh api "repos/$cr/issues/$1" --jq '.labels[]?.name'; else local v; v="$(forge_issue_view "$1")" && jq -r '.labels[]?' <<<"$v"; fi; }
+issue_body() { if [ "$fk" = github ]; then gh api "repos/$cr/issues/$1" --jq '.body // ""'; else local v; v="$(forge_issue_view "$1")" && jq -r '.body // ""' <<<"$v"; fi; }
+dflt_branch() { if [ "$fk" = github ]; then gh api "repos/$acr" 2>/dev/null | jq -r '.default_branch // empty' 2>/dev/null; else forge_default_branch 2>/dev/null; fi; }
+wf_dst() { if [ "$fk" = github ]; then gh api -H 'Accept: application/vnd.github.raw' "repos/$acr/contents/docs/WORKFLOW.md?ref=refs/heads/$dst" 2>/dev/null; else forge_file_raw "refs/heads/$dst" docs/WORKFLOW.md 2>/dev/null; fi; }
+if [ "$fk" = github ]; then
 cr="$(ghx_repo)" && [ -n "$cr" ] || fail "$(msg gate.repo_unknown)"
 prj="$(gh api "repos/$cr/pulls/$pr")" && jq -e 'type=="object"' <<<"$prj" >/dev/null 2>&1 || fail "$(msg gate.pr_unreadable "$pr")"
+else
+  # gitlab: bentuk objek sama dengan REST pulls/N (base/head/labels/user/...), supaya aturan di bawah tak berubah
+  cr="$(forge_repo)" && [ -n "$cr" ] || fail "$(msg gate.repo_unknown)"
+  prv="$(forge_pr_view "$pr")" && prm="$(forge_pr_meta "$pr")" || fail "$(msg gate.pr_unreadable "$pr")"
+  [ "${3:-}" = "--after" ] || [ "$(jq -r .sameRepo <<<"$prv")" = true ] || fail "$(msg gate.fork_mr "$pr")"   # MR dari fork: pipeline/komentar bukan milik proyek ini
+  prj="$(jq -n --argjson v "$prv" --argjson m "$prm" '{base:{ref:$v.baseRef}, head:{sha:$v.headSha, ref:$v.headRef}, body:$v.body, labels:[$v.labels[] | {name:.}],
+    user:{login:$m.author}, created_at:$m.createdAt, state:($v.state|ascii_downcase), merged_at:(if $v.state=="MERGED" then $m.createdAt else null end),
+    merge_commit_sha:(if $m.mergeCommit == "" then null else $m.mergeCommit end)}')" && jq -e 'type=="object"' <<<"$prj" >/dev/null 2>&1 || fail "$(msg gate.pr_unreadable "$pr")"
+fi
 if [ "${3:-}" = "--after" ]; then
   read -r st oid < <(jq -r '(if .merged_at then "MERGED" else (.state|ascii_upcase) end) as $s | [$s, (.merge_commit_sha // "-")] | @tsv' <<<"$prj")
   [ "$st" = MERGED ] || { echo "GAGAL: $(msg gate.not_merged "$pr" "$st")"; exit 1; }
@@ -39,6 +60,7 @@ else
   labels="$(jq -r '.labels[]?.name' <<<"$prj")" || fail "$(msg gate.pr_labels_unreadable "$pr")"
   # closingIssuesReferences hanya ada di GraphQL (#113). Bila batas GraphQL habis (rc 75): kata kunci di badan PR (sudah diurai di bawah) + timeline REST;
   # event `connected` (tautan sidebar) tak memuat nomor issue lewat REST, jadi ada tautan sidebar = gagal tertutup, tanpa tautan = lanjut dengan peringatan
+  if [ "$fk" = github ]; then
   closing="$(ghx_gql gh pr view "$pr" -R "$cr" --json closingIssuesReferences -q '.closingIssuesReferences[].number')"; crc=$?
   if [ "$crc" = 75 ]; then
     closing=""; tl="$(gh api "repos/$cr/issues/$pr/timeline" --paginate --jq '.[] | select(.event=="connected" or .event=="disconnected") | .event')" || fail "$(msg gate.timeline_unreadable "$pr")"
@@ -50,14 +72,19 @@ else
     closing="$(grep -Eo '#[0-9]+' <<<"$body" | tr -d '#' || true)"
     echo "PERINGATAN: $(msg gate.gql_exhausted_body_fallback)"
   elif [ "$crc" != 0 ]; then fail "$(msg gate.closing_refs_unreadable "$pr")"; fi
+  else
+    # gitlab: closes_issues, cadangan kata kunci di deskripsi (forge_closing_issues); tak ada isu penutup = tolak (gagal tertutup, spec #189)
+    closing="$(forge_closing_issues "$pr")" || fail "$(msg gate.closing_refs_unreadable "$pr")"
+    [ -n "$closing" ] || fail "$(msg gate.no_closing_issue "$pr")"
+  fi
   # issue yang diperiksa = daftar resmi GitHub (URL, owner/repo#n, sidebar Development) ∪ semua #n pada baris berkata-kunci
   linked=""
   owner_only=""
   for n in $( { grep -Ei '(close[sd]?|fix(e[sd])?|resolve[sd]?):? +#[0-9]' <<<"$body" | grep -Eo '#[0-9]+' | tr -d '#'; echo "$closing"; } | sort -un); do
     linked="$linked $n"
-    l="$(gh api "repos/$cr/issues/$n" --jq '.labels[]?.name')" || fail "$(msg gate.issue_labels_unreadable "$n")"
+    l="$(issue_labels "$n")" || fail "$(msg gate.issue_labels_unreadable "$n")"
     labels="$labels"$'\n'"$l"
-    ib="$(gh api "repos/$cr/issues/$n" --jq '.body // ""')" || fail "$(msg gate.issue_body_unreadable "$n")"
+    ib="$(issue_body "$n")" || fail "$(msg gate.issue_body_unreadable "$n")"
     grep -Eiq '^[[:space:]>]*([-*+]|[0-9]+[.)])[[:space:]]+\[ \].*owner[[:space:]_-]+only' <<<"$ib" && owner_only="$owner_only $n"
   done
   if [ -n "$owner_only" ]; then
@@ -72,7 +99,7 @@ else
     head_ref="$(jq -r '.head.ref // ""' <<<"$prj")" || fail "$(msg gate.pr_branch_unreadable)"
     if [[ "$head_ref" =~ ^issue-([0-9]+)$ ]]; then
       branch_issue="${BASH_REMATCH[1]}"
-      branch_labels="$(gh api "repos/$cr/issues/$branch_issue" --jq '.labels[]?.name')" || fail "$(msg gate.hold_branch_labels_unreadable "$branch_issue")"
+      branch_labels="$(issue_labels "$branch_issue")" || fail "$(msg gate.hold_branch_labels_unreadable "$branch_issue")"
       grep -qix owner-hold <<<"$branch_labels" && fail "$(msg gate.hold_branch_issue "$branch_issue")"
     fi
     grep -qix owner-hold <<<"$labels" && fail "$(msg gate.hold_pr)"
@@ -83,27 +110,45 @@ else
     nondoc=0
     files='[]'
     while :; do
-      pj="$(gh api "repos/$acr/pulls/$pr/files?per_page=100&page=$pg")" || fail "$(msg gate.pr_files_unreadable "$pr")"
+      if [ "$fk" = github ]; then pj="$(gh api "repos/$acr/pulls/$pr/files?per_page=100&page=$pg")" || fail "$(msg gate.pr_files_unreadable "$pr")"
+      else pj="$(forge_pr_files "$pr" "$head")" || fail "$(msg gate.pr_files_unreadable "$pr")"; fi   # gitlab: semua halaman sekaligus (forge_pr_files)
       jq -e 'type=="array"' <<<"$pj" >/dev/null 2>&1 || fail "$(msg gate.pr_files_unparseable "$pr")"
       files="$(printf '%s\n%s\n' "$files" "$pj" | jq -cs '.[0] + (.[1] | map({filename,previous_filename,status,additions,deletions}))')" || fail "$(msg gate.pr_files_accumulate)"
       jq -e 'any(.[]; (.filename|ascii_downcase)=="docs/workflow.md" or ((.previous_filename // "")|ascii_downcase)=="docs/workflow.md")' <<<"$pj" >/dev/null 2>&1 && fail "$(msg gate.touches_workflow)"
       # dokumentasi saja = semua berkas (dan nama lamanya) di docs/ atau README/CHANGELOG/PRIVACY berekstensi md/txt/rst, atau LICENSE; selain itu butuh vonis QA (#86). Daftar kosong = tidak ada yang diubah.
       # Gagal tertutup: jq error (mis. nama berkas null) dianggap bukan dokumentasi.
       jq -e 'any(.[]; ([.filename, (.previous_filename // empty)] | map(ascii_downcase) | any(.[]; (test("^docs/") or test("^(readme|changelog|privacy)\\.(md|txt|rst)$") or test("^license(\\.(md|txt))?$")) | not)))' <<<"$pj" >/dev/null 2>&1; [ $? = 1 ] || nondoc=1
+      [ "$fk" = github ] || break
       [ "$(jq length <<<"$pj")" -ge 100 ] || break
       pg=$((pg+1)); [ "$pg" -le 30 ] || fail "$(msg gate.too_many_files)"
     done
     if grep -qix "risk:L2" <<<"$labels"; then
       # izin dibaca HANYA dari cabang tujuan (refs/heads/, bukan tag) lewat REST, gagal tertutup; waktu dari jam sistem
-      dflt="$(gh api "repos/$acr" 2>/dev/null | jq -r '.default_branch // empty' 2>/dev/null)"
+      dflt="$(dflt_branch)"
       [ -n "$dflt" ] || fail "$(msg gate.l2_default_branch_unreadable)"
-      wfg="$(gh api -H 'Accept: application/vnd.github.raw' "repos/$acr/contents/docs/WORKFLOW.md?ref=refs/heads/$dst" 2>/dev/null)" || fail "$(msg gate.l2_workflow_unreadable "$dst")"
+      wfg="$(wf_dst)" || fail "$(msg gate.l2_workflow_unreadable "$dst")"
       gl="$(grant_allows L2 "$dst" "$wfg" "$(date -u +%s)" "main master $dflt")" || fail "$(msg gate.l2_no_grant "$dst")"
       echo "$(msg gate.temp_grant "${gl#- Grant: }")"
     fi
     # hasil merge terhadap target terkini (#109): PR non-dokumentasi harus tidak tertinggal dari $dst dan punya CI hijau untuk head ini.
     # PR dokumentasi saja dikecualikan (tak ada kode yang bisa berbenturan; vonis terikat head tak perlu dihapus). Gagal tertutup; fork -> compare/check-runs gagal -> ditolak.
     if [ "${nondoc:-0}" = 1 ]; then
+      if [ "$fk" != github ]; then
+        # gitlab: tertinggal = commit di tujuan yang belum ada di head; CI = pipeline terbaru untuk head (forge_ci_status). Tanpa klasifikasi infrastruktur:
+        # pipeline gagal = gagal (izin ci-local dari check-run GitHub tak berlaku); tanpa pipeline/skipped/manual = tidak hijau. Probe kuota, actions/runs dan workflows-count khusus GitHub.
+        behind="$(forge_behind "$dst" "$head")" || fail "$(msg gate.compare_failed "$dst")"
+        [[ "$behind" =~ ^[0-9]+$ ]] || fail "$(msg gate.behind_by_unreadable "$dst" "$head")"
+        [ "$behind" = 0 ] || fail "$(msg gate.pr_behind "$behind" "$dst" "$dst")"
+        cis="$(forge_ci_status "$pr" "$head")" || fail "$(msg gate.ci_status_unreadable "$head")"
+        case "$cis" in
+          green) ;;
+          pending) fail "$(msg gate.ci_pending "$head")" ;;
+          red) fail "$(msg gate.ci_failed "$head")" ;;
+          none) fail "$(msg gate.ci_none "$head")" ;;
+          *) fail "$(msg gate.ci_status_unreadable "$head")" ;;
+        esac
+        ci_infra=""
+      else
       behind="$(gh api "repos/$acr/compare/$dst...$head" --jq '.behind_by')" || fail "$(msg gate.compare_failed "$dst")"
       [[ "$behind" =~ ^[0-9]+$ ]] || fail "$(msg gate.behind_by_unreadable "$dst" "$head")"
       [ "$behind" = 0 ] || fail "$(msg gate.pr_behind "$behind" "$dst" "$dst")"
@@ -133,19 +178,25 @@ else
           *) fail "$(msg gate.ci_classify_unknown "$head")" ;;
         esac
       fi
+      fi
     fi
   else
     # merge manual (owner): hanya informasi, tidak pernah memblokir (#109)
-    bh="$(gh api "repos/$cr/compare/$dst...$head" --jq '.behind_by' 2>/dev/null || true)"
+    if [ "$fk" = github ]; then bh="$(gh api "repos/$cr/compare/$dst...$head" --jq '.behind_by' 2>/dev/null || true)"; else bh="$(forge_behind "$dst" "$head" 2>/dev/null || true)"; fi
     [[ "$bh" =~ ^[0-9]+$ ]] && [ "$bh" -gt 0 ] && echo "PERINGATAN: $(msg gate.pr_behind_warn "$bh" "$dst" "$dst")"
   fi
-  comments="$(set -o pipefail; gh api "repos/$cr/issues/$pr/comments" --paginate --jq '.[] | {body: (.body // ""), authorAssociation: .author_association, created_at: .created_at, updated_at: (.updated_at // .created_at), login: (.user.login // ""), url: (.html_url // "")}' | jq -s '{comments: .}')" || fail "$(msg gate.pr_comments_unreadable "$pr")"
+  # komentar dinormalkan ke {body, created_at, updated_at, login, url, trusted}: trusted = penulis sah (github: OWNER/MEMBER/COLLABORATOR; gitlab: anggota Developer+ dan bukan catatan sistem, lihat forge_notes) (#99)
+  if [ "$fk" = github ]; then
+  comments="$(set -o pipefail; gh api "repos/$cr/issues/$pr/comments" --paginate --jq '.[] | {body: (.body // ""), authorAssociation: .author_association, created_at: .created_at, updated_at: (.updated_at // .created_at), login: (.user.login // ""), url: (.html_url // "")}' | jq -s '{comments: map(. + {trusted: ((.authorAssociation // "") | IN("OWNER","MEMBER","COLLABORATOR"))})}')" || fail "$(msg gate.pr_comments_unreadable "$pr")"
+  else
+  comments="$(set -o pipefail; forge_notes "$pr" | jq '{comments: map({body, created_at: .createdAt, updated_at: .updatedAt, login: .author, url, trusted})}')" || fail "$(msg gate.pr_comments_unreadable "$pr")"
+  fi
   # Approvals cover paths on this PR only; commit text is informational.
   if [ "${3:-}" = "--auto" ] && [ "${nondoc:-0}" = 1 ]; then
     uncovered="$(printf '%s\n%s\n' "$comments" "$files" | jq -rs '
       .[0] as $comments | .[1] as $files | $comments |
       [ .comments[]
-        | select(.authorAssociation | IN("OWNER","MEMBER","COLLABORATOR"))
+        | select(.trusted == true)
         | select(.created_at != null and .updated_at == .created_at)
         | select(.body | test("^\\s*(laporan[ :]|owner-action:|decision applied:|blocked-by-permission:)"; "i") | not)
         | .body | split("\n")[]
@@ -163,8 +214,8 @@ else
       | .filename + (if .previous_filename then " (previous: " + .previous_filename + ")" else "" end)')" || fail "$(msg gate.test_approval_eval_failed)"
     [ -z "$uncovered" ] || fail "$(msg gate.test_approval_required "$uncovered")"
   fi
-  # hanya komentar OWNER/MEMBER/COLLABORATOR yang dihitung sebagai vonis atau waiver (#99); tanpa authorAssociation = tak tepercaya
-  trusted_cmts='.comments[] | select(.authorAssociation | IN("OWNER","MEMBER","COLLABORATOR"))'
+  # hanya komentar tepercaya (.trusted: github OWNER/MEMBER/COLLABORATOR, gitlab Developer+) yang dihitung sebagai vonis atau waiver (#99); tanpa penulis sah = tak tepercaya
+  trusted_cmts='.comments[] | select(.trusted == true)'
   sha_ok() { [ "${#1}" -ge 7 ] && case "$head" in "$1"*) return 0 ;; esac; return 1; }
   # verdict_ok <awalan> <wajib-angka-dan-tuning:0|1>: vonis TERAKHIR untuk head menang. lulus = satu komentar memuat vonis lulus (tanpa gagal),
   # Commit = head, dan (perf) Angka berdigit + Tuning; gagal, atau lulus tak lengkap, membuat hasil gagal sampai ada lulus lengkap berikutnya
@@ -193,9 +244,9 @@ else
   # CI tak dapat mulai (infrastruktur): hanya izin ci-local sah di WORKFLOW.md cabang tujuan DAN vonis 'Laporan ci-lokal: lulus' untuk head yang menggantikan CI (#83).
   # Kegagalan kode, CI belum selesai, atau campuran tidak pernah digantikan (sudah ditolak di atas).
   if [ -n "${ci_infra:-}" ]; then
-    dflt2="$(gh api "repos/$acr" 2>/dev/null | jq -r '.default_branch // empty' 2>/dev/null)"
+    dflt2="$(dflt_branch)"
     [ -n "$dflt2" ] || fail "$(msg gate.ci_infra_default_branch_unreadable "$ci_infra")"
-    wfc="$(gh api -H 'Accept: application/vnd.github.raw' "repos/$acr/contents/docs/WORKFLOW.md?ref=refs/heads/$dst" 2>/dev/null)" || fail "$(msg gate.ci_infra_workflow_unreadable "$ci_infra" "$dst")"
+    wfc="$(wf_dst)" || fail "$(msg gate.ci_infra_workflow_unreadable "$ci_infra" "$dst")"
     cg="$(grant_allows ci-local "$dst" "$wfc" "$(date -u +%s)" "main master $dflt2")" && verdict_ok "Laporan ci-lokal:" 0 ||
       fail "$(msg gate.ci_infra_no_replacement "$ci_infra" "$dst" "$dst")"
     echo "PERINGATAN: $(msg gate.ci_replaced_by_local "$head" "${cg#- Grant: }")"
@@ -216,12 +267,16 @@ else
   if [ "${3:-}" = "--auto" ]; then
     allc="$(jq -c '.comments' <<<"$comments")"
     for n in $linked; do
-      ic="$(set -o pipefail; gh api "repos/$cr/issues/$n/comments" --paginate --jq '.[] | {body: (.body // ""), authorAssociation: .author_association, created_at: .created_at, updated_at: (.updated_at // .created_at), login: (.user.login // ""), url: (.html_url // "")}' | jq -s '.')" || fail "$(msg gate.issue_comments_unreadable "$n")"
+      if [ "$fk" = github ]; then
+      ic="$(set -o pipefail; gh api "repos/$cr/issues/$n/comments" --paginate --jq '.[] | {body: (.body // ""), authorAssociation: .author_association, created_at: .created_at, updated_at: (.updated_at // .created_at), login: (.user.login // ""), url: (.html_url // "")}' | jq -s 'map(. + {trusted: ((.authorAssociation // "") | IN("OWNER","MEMBER","COLLABORATOR"))})')" || fail "$(msg gate.issue_comments_unreadable "$n")"
+      else
+      ic="$(set -o pipefail; forge_notes "$n" issue | jq 'map({body, created_at: .createdAt, updated_at: .updatedAt, login: .author, url, trusted})')" || fail "$(msg gate.issue_comments_unreadable "$n")"
+      fi
       allc="$(jq -c --argjson i "$ic" '. + $i' <<<"$allc")" || fail "$(msg gate.issue_comments_unparseable "$n")"
     done
     pra="$(jq -r '.user.login // ""' <<<"$prj")"; pat="$(jq -r '.created_at // ""' <<<"$prj")"
     pend="$(jq -r --arg head "$head" --arg pra "$pra" --arg pat "$pat" '
-      def trusted: (.authorAssociation // "") | IN("OWNER","MEMBER","COLLABORATOR");
+      def trusted: .trusted == true;
       # vonis sah = awalan laporan DAN Commit hex >= 7 (untuk commit mana pun); komentar yang hanya berawalan serupa tidak dikecualikan
       def isverdict: (.body | test("^laporan (qa|security|perf): (lulus|gagal)"; "i")) and ((.body | test("commit: *[0-9a-f]{7,}"; "i")));
       def forhead: ((.body | capture("(?i)commit: *(?<c>[0-9a-f]+)").c) // "" | ascii_downcase) as $c | ($c | length) >= 7 and ($head | startswith($c));
@@ -241,7 +296,8 @@ else
     [ -z "$pend" ] || fail "$(msg gate.owner_decision_pending "$pend")"
   fi
   # baseline: rahasia memblokir (kecuali waiver owner untuk head), sisanya hanya peringatan; diff tak terbaca = tolak
-  diff="$(gh api -H 'Accept: application/vnd.github.v3.diff' "repos/$cr/pulls/$pr")" || fail "$(msg gate.diff_unreadable "$pr")"
+  if [ "$fk" = github ]; then diff="$(gh api -H 'Accept: application/vnd.github.v3.diff' "repos/$cr/pulls/$pr")" || fail "$(msg gate.diff_unreadable "$pr")"
+  else diff="$(forge_pr_diff "$pr" "$head")" || fail "$(msg gate.diff_unreadable "$pr")"; fi
   bf="$(mktemp)"; trap 'rm -f "$bf"' EXIT; printf '%s\n' "$body" > "$bf"
   grep -qix needs-perf <<<"$labels" && perfl=1 || perfl=0
   scan="$(printf '%s\n' "$diff" | bash "$(dirname "$0")/baseline-scan.sh" --body "$bf" --perf-labeled "$perfl")"; rc=$?
@@ -251,16 +307,21 @@ else
   # yang bisa lebih baru dari cabang PR). Daftar berkas dari REST pulls/N/files (header diff bisa menipu: path berisi " b/" atau ber-kutip git).
   # Fail-closed: berkas tak terbaca atau OSV mati = tolak, kecuali waiver owner (cve). Opt-out dibaca dari CABANG TUJUAN, bukan dari PR itu sendiri.
   if printf '%s\n' "$diff" | grep -qE 'package-lock\.json|go\.mod|requirements[^ ]*\.txt'; then
+    if [ "$fk" = github ]; then
     cr="$(ghx_repo)" || fail "$(msg gate.cve_repo_unknown)"
     cj="$(gh api "repos/$cr/pulls/$pr/files" --paginate)" || fail "$(msg gate.cve_files_unreadable "$pr")"
+    else cj="$(forge_pr_files "$pr" "$head")" || fail "$(msg gate.cve_files_unreadable "$pr")"; fi
     mfs="$(jq -r '.[]|select(.status!="removed")|.filename' <<<"$cj" | grep -E '(^|/)(package-lock\.json|go\.mod|requirements[^/]*\.txt)$' | sort -u)"
   else mfs=""; fi
   if [ -n "$mfs" ]; then
+    if [ "$fk" = github ]; then
     cve_fetch() { # <ref> <path> <keluaran>: 0 ok, 4 = 404 (tidak ada di ref itu), 1 = galat lain. Isi lewat REST (mendukung berkas >1 MB), tanpa GraphQL
       local e rc=0 q; q="$(jq -rn --arg p "$2" '$p|split("/")|map(@uri)|join("/")')"
       e="$(gh api -H 'Accept: application/vnd.github.raw' "repos/$cr/contents/$q?ref=$1" 2>&1 >"$3")" || rc=$?
       [ "$rc" = 0 ] && return 0; grep -qE 'HTTP 404|Not Found' <<<"$e" && return 4; return 1
     }
+    else cve_fetch() { forge_file_raw "$@"; }   # gitlab: <ref> <path> <keluaran>; kode keluar sama (0 ok, 4 = 404, 1 = galat lain)
+    fi
     cdir="$(mktemp -d)"; trap 'rm -f "$bf"; rm -rf "$cdir"' EXIT
     cve_fetch "$dst" docs/WORKFLOW.md "$cdir/wf"; fr=$?
     # pola paket privat dibaca dari cabang tujuan; sumber yang gagal dibaca (selain 404) = tolak, karena nama privat bisa terkirim ke OSV
@@ -268,7 +329,8 @@ else
     if [ "$fr" = 0 ] && bash "$(dirname "$0")/lib/wf-normalize.sh" < "$cdir/wf" | grep -qE '^[- ]*CVE check: *no'; then
       echo "PERINGATAN: $(msg gate.cve_disabled)"
     else
-      cbase="$(gh api "repos/$cr/compare/$dst...$head" 2>/dev/null | jq -r '.merge_base_commit.sha // empty' 2>/dev/null)"; [ -n "$cbase" ] || cbase="$dst"
+      if [ "$fk" = github ]; then cbase="$(gh api "repos/$cr/compare/$dst...$head" 2>/dev/null | jq -r '.merge_base_commit.sha // empty' 2>/dev/null)"; else cbase="$(forge_merge_base "$dst" "$head" 2>/dev/null)"; fi
+      [ -n "$cbase" ] || cbase="$dst"
       cblock=0; cdown=0; ci=0
       while IFS= read -r mp; do
         [ -n "$mp" ] || continue; ci=$((ci+1)); mn="${mp##*/}"; mkdir -p "$cdir/$ci/h" "$cdir/$ci/b"
@@ -302,6 +364,8 @@ else
     fi
   fi
   # alur terjadwal/dependabot (#32): GitHub hanya mengaktifkannya dari cabang bawaan; peringatan saja, tidak memblokir
+  # alur terjadwal GitHub Actions/dependabot: khusus GitHub (scheduled-workflow.sh memakai gh); tidak ada padanan di gitlab, dilewati (hanya peringatan di github, tak pernah memblokir)
+  if [ "$fk" = github ]; then
   at="$(bash "$(dirname "$0")/scheduled-workflow.sh" "$pr" "$head")"; arc=$?
   if [ "$arc" != 0 ]; then echo "PERINGATAN: $(msg gate.sched_check_failed)"
   elif [ -n "$at" ]; then
@@ -311,10 +375,12 @@ else
       while IFS= read -r af; do echo "PERINGATAN: $(msg gate.sched_inactive_until_default "$af" "$dflt")"; done <<<"$at"
     fi
   fi
+  fi
   # catatan rilis (#30): bila opsi di cabang tujuan = CHANGELOG.md, PR tanpa baris 'Release note:' diperingatkan (tidak memblokir; galat baca = tanpa peringatan)
-  wfr="$(gh api -H 'Accept: application/vnd.github.raw' "repos/$(ghx_repo)/contents/docs/WORKFLOW.md?ref=$dst" 2>/dev/null)" || wfr=""
+  if [ "$fk" = github ]; then wfr="$(gh api -H 'Accept: application/vnd.github.raw' "repos/$(ghx_repo)/contents/docs/WORKFLOW.md?ref=$dst" 2>/dev/null)" || wfr=""
+  else wfr="$(forge_file_raw "$dst" docs/WORKFLOW.md 2>/dev/null)" || wfr=""; fi
   if bash "$(dirname "$0")/lib/wf-normalize.sh" <<<"$wfr" | sed -En 's/^[- ]*Release notes: *(CHANGELOG\.md).*$/\1/p' | grep -q . && [ -z "$(bash "$(dirname "$0")/release-notes.sh" --parse-body <<<"$body" 2>/dev/null)" ]; then
     echo "PERINGATAN: $(msg gate.missing_release_note "$dst")"
   fi
-  echo "ok: $(msg gate.passed "$head" "$pr" "$head")"
+  if [ "$fk" = github ]; then echo "ok: $(msg gate.passed "$head" "$pr" "$head")"; else echo "ok: $(msg gate.passed_gl "$head" "$pr" "$head")"; fi
 fi

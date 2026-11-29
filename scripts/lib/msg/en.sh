@@ -90,6 +90,12 @@ msg_en() {
     gate.sched_inactive_until_default) printf 'scheduled workflow %s is inactive until merged into the default branch (%s)' "$@" ;;
     gate.missing_release_note) printf 'PR is missing a '\''Release note:'\'' line (docs/WORKFLOW.md on %s uses CHANGELOG.md); write '\''Release note: <Added|Changed|Fixed|Security> - <text>'\'' or '\''Release note: -'\'' if internal' "$@" ;;
     gate.passed) printf 'gate passed for head %s. Merge with: gh pr merge %s --match-head-commit %s' "$@" ;;
+    gate.passed_gl) printf 'gate passed for head %s (MR !%s). Merge with: merge-pr.sh (pinned to sha %s)' "$@" ;;
+    gate.fork_mr) printf 'MR !%s comes from another project (fork); it is not merged automatically' "$@" ;;
+    gate.no_closing_issue) printf 'MR !%s has no closing issue (closes_issues empty, no "Closes #N" in the description)' "$@" ;;
+    gate.ci_none) printf 'no pipeline for head %s (none, skipped, or not for this head); CI must be green' "$@" ;;
+    gate.ci_status_unreadable) printf 'pipeline status for head %s could not be read' "$@" ;;
+    gate.raw_unreadable) printf 'could not read %s on %s (REST)' "$@" ;;
     autopilot.unknown_arg) printf 'unknown argument: %s' "$@" ;;
     autopilot.already_running) printf 'autopilot already running (pid %s, started %s)' "$@" ;;
     autopilot.lock_failed) printf 'autopilot: cannot take lock %s' "$@" ;;
@@ -152,6 +158,11 @@ msg_en() {
     local.test_config) printf 'test/build/CI configuration changed (%s); it needs the GitHub gate (waiting)' "$@" ;;
     local.default_unknown) printf 'the remote did not report its default branch; cannot verify the target (waiting)' ;;
     backend.local_unsupported) printf '%s: not available in Quota mode: local (it needs GitHub)' "$@" ;;
+    forge.conflict) printf 'Forge: %s in docs/WORKFLOW.md conflicts with the origin remote host (%s)' "$@" ;;
+    forge.undetected) printf 'cannot detect the forge from the origin remote (host: %s); set Forge: github|gitlab in docs/WORKFLOW.md (for GitLab, log in with glab auth login)' "$@" ;;
+    backend.gitlab_unsupported) printf '%s: not available on GitLab (it needs GitHub)' "$@" ;;
+    forge.glab_unreadable) printf 'cannot read glab output: %s' "$@" ;;
+    forge.merge_failed) printf 'merge of #%s failed or head is not %s (nothing merged)' "$@" ;;
     backend.local_only) printf 'issue.sh works only with Quota mode: local (set it in docs/WORKFLOW.md)' ;;
     local.needs_owner) printf 'issue #%s needs the owner (waiting): %s. Owner, in a terminal: bash scripts/owner-local.sh approve %s' "$@" ;;
     local.dirty_tree) printf 'the main checkout has uncommitted changes to tracked files; commit or stash them first (waiting)' ;;
@@ -451,6 +462,8 @@ msg_en() {
     resume.issues_repo_unknown) printf 'issues could not be read (GraphQL failed and repository could not be determined)' ;;
     resume.issues_unreadable) printf 'issues could not be read (GraphQL and REST failed)' ;;
     resume.prs_unreadable) printf 'PRs could not be read (REST failed)' ;;
+    resume.forge_issues_unreadable) printf 'issues could not be read (glab failed)' ;;
+    resume.forge_prs_unreadable) printf 'MRs could not be read (glab failed)' ;;
     wtissue.usage) printf 'usage: worktree-for-issue.sh <issue-number> [--ensure <path> <base>]' ;;
     wtissue.usage_ensure) printf 'usage: ... --ensure <path> <base>' ;;
     wtissue.unsafe_work) printf 'worktree-for-issue: issue-%s has %s work in %s (%s); continue there, do not create a new worktree beside it' "$@" ;;
