@@ -8,6 +8,7 @@ set -euo pipefail
 source "$(dirname "$0")/ghx.sh"  # cadangan REST saat GraphQL kena batas
 source "$(dirname "$0")/lib/msg.sh"
 ghx_require_github board.sh
+source "$(dirname "$0")/lib/forge.sh"; forge_require_github board.sh   # gitlab: keluar 2 (#189; gelombang 4 menunggu pemilik)
 # anak proses tidak boleh yatim (#154): penjaga (lib/guard.sh) berjalan di latar: induk dimatikan pemanggil (TERM/INT/timeout) -> keturunannya (gh/jq) ikut dimatikan; batas waktu internal
 # AICREW_BOARD_TIMEOUT (bawaan 300 dtk, 0 = mati) menghentikan skrip sendiri. board.sh TIDAK memasang trap EXIT (bash menunda TERM selama perintah latar depan bila ada trap): berkas sementara
 # dihapus penjaga setelah induk selesai (<= 0,5 dtk).

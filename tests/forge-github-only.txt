@@ -1,0 +1,16 @@
+# Skrip/pustaka yang menyebut `gh` tetapi TIDAK memakai forge.sh dan tidak memanggil forge_require_github (#189, Task 7).
+# Format: <jalur> <alasan>. Baris kosong dan `#` diabaikan. tests/forge-guard.sh gagal bila ada skrip ber-gh yang tak ada di sini, tak source forge.sh, dan tak memanggil forge_require_github.
+scripts/autonomy.sh hanya menulis daftar izin teks (Bash(gh pr merge:*)); tak memanggil gh
+scripts/autostart.sh hanya memeriksa keberadaan biner gh dan teks izin; tak memanggil gh untuk data
+scripts/baseline-scan.sh "gh" hanya bagian regex token GitHub; pemindaian diff gitlab lewat forge_pr_diff
+scripts/codex-probe.sh sengaja khusus github: di gitlab `gh auth status` gagal -> codex-unavailable -> orkestrator memakai subagen Claude (gagal tertutup, bukan galat)
+scripts/evidence.sh hanya komentar tentang ~/.config/gh; tak memanggil gh
+scripts/ghx.sh pembungkus gh (github); dipakai lewat forge.sh di cabang github, sengaja tak diubah
+scripts/guard-attribution.sh hanya mencocokkan teks perintah `gh (pr|issue)`/`glab`; tak memanggil gh
+scripts/install-permissions.sh hanya komentar tentang izin gh pr merge
+scripts/issue.sh hanya komentar; CLI isu lokal (Quota mode: local), tanpa backend
+scripts/local-merge.sh hanya komentar tentang kegagalan gh; jalur lokal tanpa gh (dipanggil merge-pr.sh)
+scripts/preflight.sh menerima argumen backend (github|gitlab|local) dan hanya menyebut gh untuk daftar izin pada backend github
+scripts/lib/card-sync.sh di-source oleh board.sh, yang sudah memanggil forge_require_github (gitlab keluar 2)
+scripts/lib/ci-infra.sh pustaka check-runs github; hanya dipanggil dari jalur github (owner-actions/autopilot menggantinya di gitlab)
+scripts/lib/localstore.sh hanya komentar tentang bentuk keluaran `gh issue list`; penyimpanan lokal tanpa gh

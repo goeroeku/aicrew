@@ -10,6 +10,7 @@
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"; source "$here/ghx.sh"; source "$here/lib/msg.sh"
 ghx_require_github release-notes.sh
+source "$(dirname "$0")/lib/forge.sh"; forge_require_github release-notes.sh   # gitlab: keluar 2 (#189; gelombang 4 menunggu pemilik)
 # badan PR -> "Kategori<TAB>teks" | "BEHAVIOR<TAB>teks" | "INTERNAL" | "BAD<TAB>teks"; \r dibuang, blok kode dan komentar HTML diabaikan
 parse_body() {
   tr -d '\r' | awk '

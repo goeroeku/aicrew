@@ -54,8 +54,8 @@ echo '{"default_branch":"trunk"}' > "$APFIX/projects_g_2Fp.json"; echo '{"defaul
 ok "forge github: default_branch" "$(AFH forge_default_branch)" dev
 ok "forge gitlab: default_branch" "$(AFK forge_default_branch)" trunk
 GLAB_FAIL=projects AFK forge_default_branch >/dev/null 2>&1; ok "forge gitlab: default_branch tak terbaca -> exit non-nol" "$([ $? -ne 0 ] && echo nz)" nz
-ok "forge gitlab: issues_snapshot (bentuk gh: labels objek, state huruf besar, body)" "$(jq -cS . <<<"$(AFK forge_issues_snapshot open)")" "$(jq -cS . <<<'[{"number":1,"state":"OPEN","labels":[{"name":"in-progress"}],"body":"Blocked by #9"},{"number":2,"state":"OPEN","labels":[{"name":"in-review"}],"body":""},{"number":3,"state":"OPEN","labels":[{"name":"in-progress"}],"body":""}]')"
-ok "forge gitlab: prs_snapshot (bentuk gh)" "$(jq -cS '.[0]' <<<"$(AFK forge_prs_snapshot all)")" "$(jq -cS . <<<'{"number":7,"state":"OPEN","mergedAt":null,"headRefOid":"abcdef1234567","headRefName":"issue-1","baseRefName":"main","isDraft":false,"isCrossRepository":false,"labels":[{"name":"x"}],"body":"Closes #1"}')"
+ok "forge gitlab: issues_snapshot (bentuk gh: labels objek, state huruf besar, body)" "$(jq -cS "map(del(.title))" <<<"$(AFK forge_issues_snapshot open)")" "$(jq -cS . <<<'[{"number":1,"state":"OPEN","labels":[{"name":"in-progress"}],"body":"Blocked by #9"},{"number":2,"state":"OPEN","labels":[{"name":"in-review"}],"body":""},{"number":3,"state":"OPEN","labels":[{"name":"in-progress"}],"body":""}]')"
+ok "forge gitlab: prs_snapshot (bentuk gh)" "$(jq -cS '.[0]|del(.title)' <<<"$(AFK forge_prs_snapshot all)")" "$(jq -cS . <<<'{"number":7,"state":"OPEN","mergedAt":null,"headRefOid":"abcdef1234567","headRefName":"issue-1","baseRefName":"main","isDraft":false,"isCrossRepository":false,"labels":[{"name":"x"}],"body":"Closes #1"}')"
 ok "forge gitlab: snapshot gagal baca -> exit non-nol, tanpa keluaran" "$(GLAB_FAIL=issues AFK forge_issues_snapshot all 2>/dev/null | wc -c | tr -d ' ')" 0
 ok "forge: snapshot hanya gitlab (github -> exit 1)" "$(AFH forge_issues_snapshot open >/dev/null 2>&1; echo $?)" 1
 
@@ -75,7 +75,7 @@ echo '{"iid":2,"state":"opened","labels":["in-progress"],"description":""}' > "$
 : > "$APCALLS"; out="$(APR bash "$root/scripts/integrated.sh" 7 1 2>&1)"; rc=$?
 ok "integrated gitlab: merged ke cabang bawaan -> label dipasang, in-progress/in-review dilepas, exit 0" "$rc|$(grep -c 'add_labels=integrated' "$APCALLS")|$(grep -c 'remove_labels=in-progress' "$APCALLS")|$(grep -c 'remove_labels=in-review' "$APCALLS")" '0|1|1|1'
 out="$(APR bash "$root/scripts/integrated.sh" 7 2 2>&1)"; rc=$?
-ok "integrated gitlab: baca ulang tanpa label integrated -> exit 1" "$rc|$(grep -c 'integrated' <<<"$out")" '1|1'
+ok "integrated gitlab: baca ulang tanpa label integrated -> exit 1" "$rc|$(grep -c 'integrated: #2 missing integrated label integrated' <<<"$out")" '1|1'
 out="$(APR bash "$root/scripts/integrated.sh" 7 9 2>&1)"; rc=$?
 ok "integrated gitlab: isu tak terbaca saat verifikasi -> exit 1" "$rc" 1
 APW_FAIL=1 APR bash "$root/scripts/integrated.sh" 7 1 >/dev/null 2>&1; ok "integrated gitlab: label gagal dipasang -> exit 1" "$?" 1

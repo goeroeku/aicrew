@@ -4,6 +4,7 @@
 # Tidak pernah mencabut owner-hold; menolak issue epic/needs-principal/owner-hold, issue terkunci, PR, dan issue yang tak terbaca. Label yang tak ada = tidak melakukan apa-apa (exit 0).
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"; source "$here/ghx.sh"; source "$here/lib/msg.sh"
+source "$here/lib/forge.sh"; forge_require_github label-remove.sh   # gitlab: keluar 2; tak ada di pohon autopilot (#189)
 n="${1:-}"; label="${2:-}"
 [[ "$n" =~ ^[0-9]+$ ]] && [[ "$label" =~ ^[A-Za-z0-9._:\ -]+$ ]] && [ "$label" != - ] && [ "$#" -eq 2 ] || { echo "$(msg labelremove.usage)" >&2; exit 64; }
 protected='epic|needs-principal|owner-hold'

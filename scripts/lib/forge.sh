@@ -270,12 +270,29 @@ forge_default_branch() {
 forge_issues_snapshot() {
   local p st=opened; [ "$(forge_kind)" = gitlab ] || return 1; [ "${1:-open}" = all ] && st=all
   p="$(forge_pid)" && [ -n "$p" ] || return 1
-  _fg_arr _fg_gl --paginate "projects/$p/issues?per_page=100&state=$st" | jq -e '[.[] | {number:.iid, state:(if .state=="opened" then "OPEN" else "CLOSED" end), labels:[(.labels // [])[] | {name:.}], body:(.description // "")}]'
+  _fg_arr _fg_gl --paginate "projects/$p/issues?per_page=100&state=$st" | jq -e '[.[] | {number:.iid, state:(if .state=="opened" then "OPEN" else "CLOSED" end), labels:[(.labels // [])[] | {name:.}], body:(.description // ""), title:(.title // "")}]'
 }
 forge_prs_snapshot() {
   local p st=opened; [ "$(forge_kind)" = gitlab ] || return 1; [ "${1:-open}" = all ] && st=all
   p="$(forge_pid)" && [ -n "$p" ] || return 1
   _fg_arr _fg_gl --paginate "projects/$p/merge_requests?per_page=100&state=$st" | jq -e '[.[] | {number:.iid, state:(if .state=="merged" then "MERGED" elif .state=="closed" then "CLOSED" else "OPEN" end),
     mergedAt:.merged_at, headRefOid:.sha, headRefName:.source_branch, baseRefName:.target_branch, isDraft:(.draft // false), isCrossRepository:(.source_project_id != .target_project_id),
-    labels:[(.labels // [])[] | {name:.}], body:(.description // "")}]'
+    labels:[(.labels // [])[] | {name:.}], body:(.description // ""), title:(.title // "")}]'
+}
+# ===== Task 7 (#189): sisa pohon autopilot =====
+forge_issue_text() {   # <n> -> {title,body} (untuk codex-prompt.sh; dipisah dari forge_issue_view supaya bentuk lamanya tak berubah)
+  local r p
+  case "$(forge_kind)" in
+    gitlab) p="$(forge_pid)" && [ -n "$p" ] || return 1; _fg_obj _fg_gl "projects/$p/issues/$1" | jq -e '{title:(.title // ""), body:(.description // "")}' ;;
+    github) r="$(forge_repo)" && [ -n "$r" ] || return 1; _fg_obj _fg_gh "repos/$r/issues/$1" | jq -e '{title:(.title // ""), body:(.body // "")}' ;;
+    *) return 1 ;;
+  esac
+}
+forge_pr_comment() {   # <pr> <teks>: komentar di PR/MR (github: PR memakai API komentar isu)
+  local r p
+  case "$(forge_kind)" in
+    gitlab) p="$(forge_pid)" && [ -n "$p" ] || return 1; glab api -X POST "projects/$p/merge_requests/$1/notes" -f "body=$2" >/dev/null ;;
+    github) r="$(forge_repo)" && [ -n "$r" ] || return 1; gh api -X POST "repos/$r/issues/$1/comments" -f "body=$2" >/dev/null ;;
+    *) return 1 ;;
+  esac
 }

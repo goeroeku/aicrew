@@ -10,6 +10,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 export GHX_PERSIST=1 GHX_NOQUEUE=1   # sinkron tidak boleh mengantre ulang dirinya sendiri
 source "$here/lib/msg.sh"
 source "$here/ghx.sh"
+source "$here/lib/forge.sh"; forge_require_github backend-sync.sh   # gitlab: keluar 2; tak ada di pohon autopilot (#189)
 d="$(_ghx_dir)" || exit 0
 ob="$d/outbox"; mkdir -p "$ob" "$d/outbox.bad" 2>/dev/null || exit 0
 pending() { find "$ob" -maxdepth 1 -name '*.json' 2>/dev/null | wc -l | tr -d ' '; }

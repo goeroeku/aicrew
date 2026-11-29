@@ -7,7 +7,7 @@
 # Kode keluar: 0 terintegrasi (atau tanpa integrasi), 1 belum (alasan di stdout), 2 tak bisa diperiksa (alasan di stderr; fail-closed).
 set -u
 here="$(dirname "$0")"; source "$here/ghx.sh"; source "$here/lib/msg.sh"; source "$here/lib/forge.sh"
-fk="$(forge_kind 2>/dev/null)" || fk=github   # tak terdeteksi = jalur github seperti sebelum forge
+fk="$(forge_kind 2>/dev/null)"; case $? in 0) ;; 3) forge_kind >/dev/null; exit 2 ;; *) fk=github ;; esac   # konflik Forge:/remote = berhenti; tak terdeteksi = jalur github seperti sebelum forge
 pr="${1:?pr}"; issue="${2:-}"
 cant() { echo "terintegrasi: $*" >&2; exit 2; }
 okx() {   # lolos; dengan <issue>: tukar label dan verifikasi

@@ -7,6 +7,7 @@
 set -u
 here="$(dirname "$0")"; source "$here/ghx.sh"; source "$here/lib/msg.sh"
 ghx_require_github scheduled-workflow.sh
+source "$(dirname "$0")/lib/forge.sh"; forge_require_github scheduled-workflow.sh   # gitlab: keluar 2 (#189; gelombang 4 menunggu pemilik)
 pr="${1:?pr}"; head="${2:-}"
 repo="$(ghx_repo)" || exit 2
 fj="$(gh api "repos/$repo/pulls/$pr/files" --paginate)" || exit 2

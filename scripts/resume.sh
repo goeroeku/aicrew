@@ -12,7 +12,7 @@ set -u
 act() { printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4"; }   # alias-usang: argumen ke-4 adalah nama lama aksi
 source "$(dirname "$0")/ghx.sh"
 source "$(dirname "$0")/lib/msg.sh"; source "$(dirname "$0")/ghx.sh"; source "$(dirname "$0")/lib/forge.sh"
-fk="$(forge_kind 2>/dev/null)" || fk=github   # tak terdeteksi (mis. tanpa remote) = jalur github seperti sebelum forge
+fk="$(forge_kind 2>/dev/null)"; case $? in 0) ;; 3) forge_kind >/dev/null; exit 2 ;; *) fk=github ;; esac   # konflik Forge:/remote = berhenti; tak terdeteksi (mis. tanpa remote) = jalur github seperti sebelum forge
 # GraphQL (gh issue list / gh pr list) habis: jalur REST (gh api) dengan bentuk data sama; gagal keduanya = galat, bukan "tidak ada issue" (#113)
 rest=0; pj="[]"; readfail=""
 resume_fail() { readfail=1; [ -t 2 ] || [ -n "${AICREW_VERBOSE:-}" ] && echo "resume: $1" >&2; ij="[]"; }   # sem: bisu bila stderr bukan terminal (keluaran TSV dibaca mesin), kecuali AICREW_VERBOSE

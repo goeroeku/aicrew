@@ -6,6 +6,7 @@
 set -u
 here="$(dirname "$0")"; source "$here/ghx.sh"; source "$here/lib/msg.sh"
 ghx_require_github awaiting-release.sh
+source "$(dirname "$0")/lib/forge.sh"; forge_require_github awaiting-release.sh   # gitlab: keluar 2 (#189; gelombang 4 menunggu pemilik)
 marker='<!-- aicrew-menunggu-rilis -->'
 mode="${1:-}"; issue="${2:?issue}"
 cant() { echo "menunggu-rilis: $*" >&2; exit 2; }
