@@ -22,8 +22,8 @@ pr="${1:?pr}"; dst="${2:?cabang-tujuan}"
 fail() { if [ -n "${AICREW_GATE_QUOTA_FILE:-}" ] && [ "$(cat "$AICREW_GATE_QUOTA_FILE.last" 2>/dev/null)" = limit ]; then echo limit > "$AICREW_GATE_QUOTA_FILE"; fi; echo "GAGAL: $*"; if [ "${fk:-github}" = github ]; then ghx_explain_limit; ghx_explain_rest_limit; fi; exit 1; }  # fail-closed; bila penyebabnya batas GraphQL, jelaskan dan beri jam reset
 # forge keputusan merge dibaca dari WORKFLOW.md TERCATAT di cabang tujuan (bukan env/berkas kerja yang bisa diubah agen); konflik Forge: vs remote = tolak.
 # Tak terdeteksi = perilaku lama (gerbang dulu khusus github): bila ternyata bukan github, bacaan gh gagal dan gerbang menolak.
-fk=github; fkout="$(forge_kind_committed "$dst" 2>&1)"; frc=$?
-case "$frc" in 0) fk="$fkout" ;; 2) fk=github ;; *) fail "$fkout" ;; esac
+fk=github; fkout="$(forge_kind_committed "$dst" 2>/dev/null)"; frc=$?   # stdout saja untuk nilai; stderr (pesan konflik) hanya dicetak saat gagal
+case "$frc" in 0) fk="$fkout" ;; 2) fk=github ;; *) fail "$(forge_kind_committed "$dst" 2>&1 >/dev/null)" ;; esac
 export AICREW_FORGE="$fk"   # forge_* di bawah memakai nilai yang sama dengan keputusan ini (bukan env yang diwariskan)
 # bacaan yang berbeda per forge; github mempertahankan panggilan gh persis seperti sebelumnya (tes gerbang lama mengunci perilakunya)
 issue_labels() { if [ "$fk" = github ]; then gh api "repos/$cr/issues/$1" --jq '.labels[]?.name'; else local v; v="$(forge_issue_view "$1")" && jq -r '.labels[]?' <<<"$v"; fi; }
@@ -111,7 +111,7 @@ else
     files='[]'
     while :; do
       if [ "$fk" = github ]; then pj="$(gh api "repos/$acr/pulls/$pr/files?per_page=100&page=$pg")" || fail "$(msg gate.pr_files_unreadable "$pr")"
-      else pj="$(forge_pr_files "$pr")" || fail "$(msg gate.pr_files_unreadable "$pr")"; fi   # gitlab: semua halaman sekaligus (forge_pr_files)
+      else pj="$(forge_pr_files "$pr" "$head")" || fail "$(msg gate.pr_files_unreadable "$pr")"; fi   # gitlab: semua halaman sekaligus (forge_pr_files)
       jq -e 'type=="array"' <<<"$pj" >/dev/null 2>&1 || fail "$(msg gate.pr_files_unparseable "$pr")"
       files="$(printf '%s\n%s\n' "$files" "$pj" | jq -cs '.[0] + (.[1] | map({filename,previous_filename,status,additions,deletions}))')" || fail "$(msg gate.pr_files_accumulate)"
       jq -e 'any(.[]; (.filename|ascii_downcase)=="docs/workflow.md" or ((.previous_filename // "")|ascii_downcase)=="docs/workflow.md")' <<<"$pj" >/dev/null 2>&1 && fail "$(msg gate.touches_workflow)"
@@ -139,7 +139,7 @@ else
         behind="$(forge_behind "$dst" "$head")" || fail "$(msg gate.compare_failed "$dst")"
         [[ "$behind" =~ ^[0-9]+$ ]] || fail "$(msg gate.behind_by_unreadable "$dst" "$head")"
         [ "$behind" = 0 ] || fail "$(msg gate.pr_behind "$behind" "$dst" "$dst")"
-        cis="$(forge_ci_status "$pr")" || fail "$(msg gate.ci_status_unreadable "$head")"
+        cis="$(forge_ci_status "$pr" "$head")" || fail "$(msg gate.ci_status_unreadable "$head")"
         case "$cis" in
           green) ;;
           pending) fail "$(msg gate.ci_pending "$head")" ;;
@@ -297,7 +297,7 @@ else
   fi
   # baseline: rahasia memblokir (kecuali waiver owner untuk head), sisanya hanya peringatan; diff tak terbaca = tolak
   if [ "$fk" = github ]; then diff="$(gh api -H 'Accept: application/vnd.github.v3.diff' "repos/$cr/pulls/$pr")" || fail "$(msg gate.diff_unreadable "$pr")"
-  else diff="$(forge_pr_diff "$pr")" || fail "$(msg gate.diff_unreadable "$pr")"; fi
+  else diff="$(forge_pr_diff "$pr" "$head")" || fail "$(msg gate.diff_unreadable "$pr")"; fi
   bf="$(mktemp)"; trap 'rm -f "$bf"' EXIT; printf '%s\n' "$body" > "$bf"
   grep -qix needs-perf <<<"$labels" && perfl=1 || perfl=0
   scan="$(printf '%s\n' "$diff" | bash "$(dirname "$0")/baseline-scan.sh" --body "$bf" --perf-labeled "$perfl")"; rc=$?
@@ -310,7 +310,7 @@ else
     if [ "$fk" = github ]; then
     cr="$(ghx_repo)" || fail "$(msg gate.cve_repo_unknown)"
     cj="$(gh api "repos/$cr/pulls/$pr/files" --paginate)" || fail "$(msg gate.cve_files_unreadable "$pr")"
-    else cj="$(forge_pr_files "$pr")" || fail "$(msg gate.cve_files_unreadable "$pr")"; fi
+    else cj="$(forge_pr_files "$pr" "$head")" || fail "$(msg gate.cve_files_unreadable "$pr")"; fi
     mfs="$(jq -r '.[]|select(.status!="removed")|.filename' <<<"$cj" | grep -E '(^|/)(package-lock\.json|go\.mod|requirements[^/]*\.txt)$' | sort -u)"
   else mfs=""; fi
   if [ -n "$mfs" ]; then

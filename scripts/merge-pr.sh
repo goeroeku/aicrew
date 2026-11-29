@@ -16,8 +16,8 @@ if ghx_local_committed "$dst"; then   # Quota mode: local TERCATAT di WORKFLOW.m
   exec bash "$here/local-merge.sh" "$pr" "$dst" "$br"
 fi
 # forge untuk keputusan merge: Forge: TERCATAT di cabang tujuan (bukan env); konflik dengan remote = tolak; tak terdeteksi = perilaku lama (github)
-fk=github; fkout="$(forge_kind_committed "$dst" 2>&1)"; frc=$?
-case "$frc" in 0) fk="$fkout" ;; 2) fk=github ;; *) echo "GAGAL: $fkout"; exit 1 ;; esac
+fk=github; fkout="$(forge_kind_committed "$dst" 2>/dev/null)"; frc=$?
+case "$frc" in 0) fk="$fkout" ;; 2) fk=github ;; *) echo "GAGAL: $(forge_kind_committed "$dst" 2>&1 >/dev/null)"; exit 1 ;; esac
 export AICREW_FORGE="$fk"   # forge_pr_merge memakai keputusan ini
 qf="$(mktemp "${TMPDIR:-/tmp}/aicrew-quota.XXXXXX")"; trap 'rm -f "$qf" "$qf.last"; [ "${_ghx_own:-0}" = 1 ] && rm -f "$GHX_STATE"' EXIT; : > "$qf"
 out="$(AICREW_GATE_QUOTA_FILE="$qf" bash "$here/pr-merge-check.sh" "$pr" "$dst" --auto 2>&1)"; rc=$?

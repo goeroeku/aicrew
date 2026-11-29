@@ -86,7 +86,7 @@ ok "forge: github closing_issues" "$(GH forge_closing_issues 5 | tr '\n' ' ')" '
 # CI gitlab
 gmr() { jq -nc --arg s "$2" --argjson n "$1" '{iid:$n,state:"opened",sha:$s,target_branch:"main",source_branch:"b",draft:false,description:"",labels:[],source_project_id:5,target_project_id:5}' > "$FGFIX/glab-P_merge_requests_$1.json"; }
 gpl() { echo "$2" > "$FGFIX/glab-P_merge_requests_$1_pipelines.json"; }
-gjob() { echo "$2" > "$FGFIX/glab-P_pipelines_$1_jobs.json"; }
+gjob() { echo "$2" > "$FGFIX/glab-P_pipelines_$1_jobs.json"; [ -f "$FGFIX/glab-P_pipelines_$1_bridges.json" ] || echo '[]' > "$FGFIX/glab-P_pipelines_$1_bridges.json"; }
 for n in 21 22 23 24 25 26 27 28 29 30; do gmr $n "sha$n"; done
 gpl 21 '[{"id":210,"sha":"sha21","status":"success"}]'
 gpl 22 '[{"id":220,"sha":"sha22","status":"failed"}]'; gjob 220 '[{"status":"failed","allow_failure":false},{"status":"success","allow_failure":false}]'
@@ -98,6 +98,7 @@ gpl 27 '[{"id":270,"sha":"shaLAMA","status":"success"}]'
 gpl 28 '[{"id":280,"sha":"sha28","status":"running"}]'
 gpl 29 '[{"id":290,"sha":"sha29","status":"failed"}]'; gjob 290 '[]'
 gpl 30 '[{"id":300,"sha":"sha30","status":"failed"},{"id":310,"sha":"sha30","status":"success"}]'
+gmr 35 sha35; gpl 35 '[{"id":315,"sha":"sha35","status":"failed"}]'; gjob 315 '[{"status":"failed","allow_failure":true},{"status":"success","allow_failure":false}]'; echo '[{"name":"child","status":"failed"}]' > "$FGFIX/glab-P_pipelines_315_bridges.json"
 ci() { GL forge_ci_status "$1"; }
 ok "forge: gitlab ci success -> green" "$(ci 21)" green
 ok "forge: gitlab ci failed + job gagal wajib -> red" "$(ci 22)" red
@@ -109,6 +110,12 @@ ok "forge: gitlab ci pipeline hanya untuk sha lama -> none" "$(ci 27)" none
 ok "forge: gitlab ci running -> pending" "$(ci 28)" pending
 ok "forge: gitlab ci failed tanpa job gagal terbaca -> red (bukan green)" "$(ci 29)" red
 ok "forge: gitlab ci pipeline terbaru (id tertinggi) untuk head menang" "$(ci 30)" green
+ok "forge: gitlab ci failed hanya allow_failure + ADA bridge -> red" "$(ci 35)" red
+rm -f "$FGFIX/glab-P_pipelines_315_bridges.json"; out="$(ci 35 2>&1)"; rc=$?
+ok "forge: gitlab ci bridges tak terbaca -> non-nol tanpa keluaran" "$([ $rc != 0 ] && echo nz)|$out" 'nz|'
+echo '[]' > "$FGFIX/glab-P_pipelines_315_bridges.json"
+ok "forge: gitlab ci tanpa bridge + allow_failure -> green; head dari argumen dipakai" "$(GL forge_ci_status 35 sha35)" green
+ok "forge: gitlab ci head argumen beda -> none (bukan baca ulang head MR)" "$(GL forge_ci_status 35 shaLAIN)" none
 out="$(GLAB_FAIL=pipelines GL forge_ci_status 21 2>&1)"; rc=$?; ok "forge: gitlab ci gagal baca -> non-nol tanpa keluaran" "$([ $rc != 0 ] && echo nz)|$out" 'nz|'
 # CI github (check-runs seperti gerbang)
 ghpr() { jq -nc --arg s "$2" --argjson n "$1" '{number:$n,state:"open",merged_at:null,head:{sha:$s,ref:"x",repo:{full_name:"o/r"}},base:{ref:"main",repo:{full_name:"o/r"}},draft:false,body:"",labels:[]}' > "$FGFIX/gh-R_pulls_$1.json"; }
@@ -178,7 +185,7 @@ G_NOCLOSE_DEFAULT='[{"iid":61}]'
 ggate_mk() {   # <n>: MR hijau lengkap; ubah lewat G_SHA G_DESC G_LABELS G_SRC G_CLOSES G_NOTE G_AUTHOR G_SYSTEM G_PIPE G_EXTRA
   local n="$1" sha="${G_SHA:-$E40}" f="$FGFIX/glab-P_merge_requests_$1"
   jq -nc --argjson n "$n" --arg s "$sha" --arg d "${G_DESC-Closes #61}" --argjson l "${G_LABELS:-[]}" --argjson sp "${G_SRC:-5}" \
-    '{iid:$n,state:"opened",sha:$s,target_branch:"main",source_branch:"issue-61",draft:false,description:$d,labels:$l,source_project_id:$sp,target_project_id:5,author:{id:3,username:"dev"},created_at:"2026-01-01T00:00:00Z",merge_commit_sha:null}' > "$f.json"
+    '{iid:$n,state:"opened",sha:$s,target_branch:"main",source_branch:"issue-61",draft:false,description:$d,labels:$l,source_project_id:$sp,target_project_id:5,author:{id:3,username:"dev"},created_at:"2026-01-01T00:00:00Z",merge_commit_sha:null,changes_count:"1",diff_refs:{head_sha:$s}}' > "$f.json"
   echo "${G_CLOSES:-$G_NOCLOSE_DEFAULT}" > "${f}_closes_issues.json"
   jq -nc --arg b "${G_NOTE-Laporan qa: lulus
 Commit: $sha}" --argjson au "${G_AUTHOR:-3}" --argjson sys "${G_SYSTEM:-false}" --arg x "${G_EXTRA:-}" --arg s "$sha" \
@@ -207,7 +214,7 @@ G_CLOSES='[]' G_DESC='tanpa isu' ggate_mk 67; out="$(ggate 67 main --auto)"; rc=
 ok "gerbang gitlab: tanpa isu penutup (closes_issues kosong, deskripsi tanpa Closes) -> ditolak" "$rc|$(gok "$out")" '1|0'
 G_PIPE=manual ggate_mk 68; out="$(ggate 68 main --auto)"; rc=$?
 ok "gerbang gitlab: pipeline manual terhenti -> ditolak" "$rc|$(gok "$out")" '1|0'
-G_PIPE=failed ggate_mk 69; echo '[{"status":"failed","allow_failure":false}]' > "$FGFIX/glab-P_pipelines_1_jobs.json"; out="$(ggate 69 main --auto)"; rc=$?
+G_PIPE=failed ggate_mk 69; echo '[{"status":"failed","allow_failure":false}]' > "$FGFIX/glab-P_pipelines_1_jobs.json"; echo '[]' > "$FGFIX/glab-P_pipelines_1_bridges.json"; out="$(ggate 69 main --auto)"; rc=$?
 ok "gerbang gitlab: pipeline gagal -> ditolak" "$rc|$(gok "$out")" '1|0'
 G_PIPE=success ggate_mk 70; echo '[]' > "$FGFIX/glab-P_merge_requests_70_pipelines.json"; out="$(ggate 70 main --auto)"; rc=$?
 ok "gerbang gitlab: tanpa pipeline -> ditolak" "$rc|$(gok "$out")" '1|0'
@@ -236,6 +243,29 @@ G_LABELS='["risk:L2"]' ggate_mk 83; out="$(ggate 83 main --auto)"; rc=$?
 ok "gerbang gitlab: risk:L2 tanpa izin sementara -> ditolak" "$rc|$(gok "$out")" '1|0'
 ggate_mk 84; echo '[{"old_path":"docs/a.md","new_path":"docs/a.md","new_file":false,"renamed_file":false,"deleted_file":false,"diff":"@@ -1 +1,2 @@\n a\n+b\n"}]' > "$FGFIX/glab-P_merge_requests_84_diffs.json"; out="$(ggate 84 main --auto)"; rc=$?
 ok "gerbang gitlab: MR dokumentasi saja lolos tanpa vonis QA dan tanpa CI" "$rc|$(gok "$out")" '0|1'
+
+# review gelombang 2: kelengkapan daftar berkas, diff kosong, diff_refs, bridge, commits, sameRepo
+for cc in '"100+"' '"2"' 'null'; do
+  ggate_mk 90; jq -c ".changes_count=$cc" "$FGFIX/glab-P_merge_requests_90.json" > "$FG/x" && cp "$FG/x" "$FGFIX/glab-P_merge_requests_90.json"; out="$(ggate 90 main --auto)"; rc=$?
+  ok "gerbang gitlab: changes_count $cc != jumlah berkas -> ditolak" "$rc|$(gok "$out")" '1|0'
+done
+ggate_mk 91; echo '[]' > "$FGFIX/glab-P_merge_requests_91_diffs.json"; jq -c '.changes_count="0"' "$FGFIX/glab-P_merge_requests_91.json" > "$FG/x" && cp "$FG/x" "$FGFIX/glab-P_merge_requests_91.json"; out="$(ggate 91 main --auto)"; rc=$?
+ok "gerbang gitlab: daftar diff kosong tidak dianggap dokumentasi saja -> ditolak" "$rc|$(gok "$out")" '1|0'
+ggate_mk 92; jq -c '.diff_refs.head_sha="ffffffffffffffffffffffffffffffffffffffff"' "$FGFIX/glab-P_merge_requests_92.json" > "$FG/x" && cp "$FG/x" "$FGFIX/glab-P_merge_requests_92.json"; out="$(ggate 92 main --auto)"; rc=$?
+ok "gerbang gitlab: diff_refs.head_sha != head -> ditolak" "$rc|$(gok "$out")" '1|0'
+echo '{"x":1}' > "$FGFIX/glab-P_repository_compare.json"; ggate_mk 93; echo '{"x":1}' > "$FGFIX/glab-P_repository_compare.json"; out="$(ggate 93 main --auto)"; rc=$?
+ok "forge: forge_behind tanpa .commits -> non-nol; gerbang menolak" "$(GL forge_behind main x >/dev/null 2>&1 && echo ok || echo nz)|$rc|$(gok "$out")" 'nz|1|0'
+echo '{"commits":[]}' > "$FGFIX/glab-P_repository_compare.json"
+jq -nc '{iid:94,state:"opened",sha:"x",target_branch:"main",source_branch:"b",draft:false,description:"",labels:[],source_project_id:null,target_project_id:null}' > "$FGFIX/glab-P_merge_requests_94.json"
+ok "forge: sameRepo false bila id proyek null" "$(GL forge_pr_view 94 | jq -c .sameRepo)" false
+
+# L2 positif: izin sementara dibaca dari WORKFLOW.md cabang tujuan (bukan cabang bawaan) lewat ref refs/heads/integ (stub abaikan query; fixture = isi berkas)
+git -C "$FG/gl" branch -q integ
+printf '## Temporary grants\n- Grant: scope=merge; risk=L2; branch=integ; expires=%s; note=tes\n' "$(date -u -v+1d +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d '+1 day' +%Y-%m-%dT%H:%M:%SZ)" > "$FGFIX/glab-P_repository_files_docs_2FWORKFLOW_md_raw.json"
+echo '{"default_branch":"main"}' > "$FGFIX/glab-projects_aic_lab_2Fsub_2Faccentra.json"
+G_LABELS='["risk:L2"]' ggate_mk 95; jq -c '.target_branch="integ"' "$FGFIX/glab-P_merge_requests_95.json" > "$FG/x" && cp "$FG/x" "$FGFIX/glab-P_merge_requests_95.json"; : > "$CALLS"; out="$(ggate 95 integ --auto)"; rc=$?
+ok "gerbang gitlab: risk:L2 + izin sementara sah di WORKFLOW.md tujuan -> lolos; berkas dibaca via refs/heads" "$rc|$(gok "$out")|$(grep -c 'repository/files/docs%2FWORKFLOW.md/raw?ref=refs%2Fheads%2Finteg' "$CALLS")" '0|1|1'
+rm -f "$FGFIX/glab-P_repository_files_docs_2FWORKFLOW_md_raw.json"
 
 # --- Task 5: merge-pr.sh di gitlab ---
 MP="$root/scripts/merge-pr.sh"

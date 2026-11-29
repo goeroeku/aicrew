@@ -61,7 +61,7 @@ forge_pr_view() {   # <n> -> {number,state,headSha,baseRef,headRef,isDraft,body,
     p="$(forge_pid)" && [ -n "$p" ] || return 1
     _fg_obj _fg_gl "projects/$p/merge_requests/$1" | jq -e '{number:.iid, state:(if .state=="merged" then "MERGED" elif .state=="closed" then "CLOSED" else "OPEN" end),
       headSha:.sha, baseRef:.target_branch, headRef:.source_branch, isDraft:(.draft // false), body:(.description // ""), labels:(.labels // []),
-      sameRepo:(.source_project_id == .target_project_id)}'
+      sameRepo:(.source_project_id != null and .target_project_id != null and .source_project_id == .target_project_id)}'
   else
     r="$(forge_repo)" && [ -n "$r" ] || return 1
     _fg_obj _fg_gh "repos/$r/pulls/$1" | jq -e '{number, state:(if .merged_at then "MERGED" else (.state|ascii_upcase) end), headSha:.head.sha, baseRef:.base.ref, headRef:.head.ref,
@@ -149,22 +149,25 @@ _fg_ci_github() {   # <pr>: check-runs seperti pr-merge-check.sh (dedup per app+
     *) return 1 ;;
   esac
 }
-_fg_ci_gitlab() {   # <mr>: pipeline TERBARU untuk head MR; success = hijau; failed = hijau hanya bila ada job gagal dan semuanya allow_failure; manual/skipped/tanpa pipeline = tak hijau
+_fg_ci_gitlab() {   # <mr> [head]: pipeline TERBARU untuk head MR; success = hijau; failed = hijau hanya bila ada job gagal dan semuanya allow_failure; manual/skipped/tanpa pipeline = tak hijau
   local p v pl st id jobs; p="$(forge_pid)" && [ -n "$p" ] || return 1
-  v="$(forge_pr_view "$1")" || return 1; v="$(jq -r .headSha <<<"$v")" && [ -n "$v" ] || return 1
+  v="${2:-}"; [ -n "$v" ] || { v="$(forge_pr_view "$1")" || return 1; v="$(jq -r .headSha <<<"$v")"; }; [ -n "$v" ] && [ "$v" != null ] || return 1   # head dari pemanggil (gerbang) bila ada
   pl="$(_fg_arr _fg_gl --paginate "projects/$p/merge_requests/$1/pipelines?per_page=100")" || return 1
   read -r id st < <(jq -r --arg v "$v" '[.[] | select(.sha == $v)] | max_by(.id) | if . then "\(.id) \(.status)" else "- none" end' <<<"$pl") || return 1
   case "$st" in
     none|skipped) echo none ;;
     success) echo green ;;
     running|pending|created|waiting_for_resource|preparing|scheduled|manual) echo pending ;;
-    failed) jobs="$(_fg_arr _fg_gl --paginate "projects/$p/pipelines/$id/jobs?per_page=100")" || return 1
+    failed) # job bridge (pipeline anak/lintas proyek) tak muncul di /jobs: ada bridge + pipeline tak `success` = merah (allow_failure di job tak berlaku); bridge tak terbaca = gagal
+      jobs="$(_fg_arr _fg_gl --paginate "projects/$p/pipelines/$id/bridges?per_page=100")" || return 1
+      [ "$(jq length <<<"$jobs")" = 0 ] || { echo red; return 0; }
+      jobs="$(_fg_arr _fg_gl --paginate "projects/$p/pipelines/$id/jobs?per_page=100")" || return 1
       if jq -e '[.[] | select(.status=="failed")] | length > 0 and all(.[]; .allow_failure == true)' <<<"$jobs" >/dev/null; then echo green; else echo red; fi ;;
     *) echo red ;;
   esac
 }
-forge_ci_status() {   # <pr> -> green|red|pending|none
-  case "$(forge_kind)" in github) _fg_ci_github "$1" ;; gitlab) _fg_ci_gitlab "$1" ;; *) return 1 ;; esac
+forge_ci_status() {   # <pr> [head-sha; dipakai di gitlab] -> green|red|pending|none
+  case "$(forge_kind)" in github) _fg_ci_github "$1" ;; gitlab) _fg_ci_gitlab "$@" ;; *) return 1 ;; esac
 }
 forge_pr_merge() {   # <pr> <sha>: merge commit biasa, hanya bila head == sha; tanpa squash/auto-merge/"when pipeline succeeds". Gagal -> exit 1, tanpa percobaan longgar.
   local k p h mr; k="$(forge_kind)" || return 1
@@ -187,23 +190,32 @@ forge_pr_meta() {   # <mr> -> {author,createdAt,mergeCommit}
   local p; _fg_gitlab_only && p="$(forge_pid)" && [ -n "$p" ] || return 1
   _fg_obj _fg_gl "projects/$p/merge_requests/$1" | jq -e '{author:(.author.username // ""), createdAt:(.created_at // ""), mergeCommit:(.merge_commit_sha // "")}'
 }
-_fg_diffs() { local p; p="$(forge_pid)" && [ -n "$p" ] || return 1; _fg_arr _fg_gl --paginate "projects/$p/merge_requests/$1/diffs?per_page=100"; }
-forge_pr_files() {   # <mr> -> [{filename,previous_filename,status,additions,deletions}] seperti REST pulls/N/files; diff terpotong -> additions/deletions null (tak dianggap murni-tambah)
-  _fg_gitlab_only || return 1
-  _fg_diffs "$1" | jq -e '[.[] | ((.too_large // false) or (.collapsed // false)) as $cut | {filename:(.new_path // .old_path), previous_filename:(if .renamed_file then .old_path else null end),
+# <mr> [head]: daftar diff LENGKAP. GitLab dapat memotong diff tersimpan: jumlah berkas wajib sama dengan changes_count MR (angka murni, bukan "100+"), daftar tak kosong,
+# dan bila <head> diberikan, diff_refs.head_sha MR wajib sama (diff milik head yang sama dengan yang diperiksa gerbang). Selain itu gagal tertutup.
+_fg_diffs() {
+  local p mr d; p="$(forge_pid)" && [ -n "$p" ] || return 1
+  mr="$(_fg_obj _fg_gl "projects/$p/merge_requests/$1")" || return 1
+  d="$(_fg_arr _fg_gl --paginate "projects/$p/merge_requests/$1/diffs?per_page=100")" || return 1
+  jq -e --argjson d "$d" --arg h "${2:-}" '((.changes_count | tostring) | test("^[0-9]+$")) and ((.changes_count | tonumber) == ($d | length)) and (($d | length) > 0)
+    and ($h == "" or (.diff_refs.head_sha // "") == $h)' <<<"$mr" >/dev/null 2>&1 || return 1
+  printf '%s' "$d"
+}
+forge_pr_files() {   # <mr> [head] -> [{filename,previous_filename,status,additions,deletions}] seperti REST pulls/N/files; diff terpotong -> additions/deletions null (tak dianggap murni-tambah)
+  local d; _fg_gitlab_only && d="$(_fg_diffs "$1" "${2:-}")" || return 1
+  jq -e '[.[] | ((.too_large // false) or (.collapsed // false)) as $cut | {filename:(.new_path // .old_path), previous_filename:(if .renamed_file then .old_path else null end),
     status:(if .new_file then "added" elif .deleted_file then "removed" elif .renamed_file then "renamed" else "modified" end),
     additions:(if $cut then null else ((.diff // "") | split("\n") | map(select(startswith("+"))) | length) end),
-    deletions:(if $cut then null else ((.diff // "") | split("\n") | map(select(startswith("-"))) | length) end)}]'
+    deletions:(if $cut then null else ((.diff // "") | split("\n") | map(select(startswith("-"))) | length) end)}]' <<<"$d"
 }
-forge_pr_diff() {   # <mr> -> diff terpadu (format git) untuk baseline-scan.sh; ada diff terpotong = gagal (tak dapat dipindai penuh)
-  local d; _fg_gitlab_only || return 1; d="$(_fg_diffs "$1")" || return 1
+forge_pr_diff() {   # <mr> [head] -> diff terpadu (format git) untuk baseline-scan.sh; ada diff terpotong = gagal (tak dapat dipindai penuh)
+  local d; _fg_gitlab_only || return 1; d="$(_fg_diffs "$1" "${2:-}")" || return 1
   jq -e 'all(.[]; ((.too_large // false) or (.collapsed // false)) | not)' <<<"$d" >/dev/null 2>&1 || return 1
   jq -r '.[] | "diff --git a/\(.old_path) b/\(.new_path)\n--- \(if .new_file then "/dev/null" else "a/" + .old_path end)\n+++ \(if .deleted_file then "/dev/null" else "b/" + .new_path end)\n\(.diff // "")"' <<<"$d"
 }
 forge_behind() {   # <tujuan> <head> -> jumlah commit di <tujuan> yang belum ada di <head>
   local p o; _fg_gitlab_only && p="$(forge_pid)" && [ -n "$p" ] || return 1
   o="$(_fg_obj _fg_gl "projects/$p/repository/compare?from=$(_fg_q "$2")&to=$(_fg_q "$1")")" || return 1
-  jq -e '.commits | length' <<<"$o"
+  jq -e '.commits | if type == "array" then length else error("commits bukan larik") end' <<<"$o"
 }
 forge_merge_base() {   # <tujuan> <head> -> sha merge-base
   local p o; _fg_gitlab_only && p="$(forge_pid)" && [ -n "$p" ] || return 1
