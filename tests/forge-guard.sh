@@ -54,10 +54,14 @@ out="$(GR bash "$root/scripts/file-overlap.sh" 2>&1)"; rc=$?; ok "file-overlap g
 ok "cleanup gitlab: dilewati dengan pesan, exit 0, tanpa gh" "$rc|$(grep -c 'gitlab' <<<"$out")|$(grep -c '^gh ' "$APCALLS")" '0|1|0'
 ok "cleanup gitlab: --hitung mencetak 0" "$(GR bash "$root/scripts/cleanup.sh" --hitung 2>/dev/null | head -1)" 0
 # --- skrip khusus GitHub keluar 2 di gitlab dengan backend.gitlab_unsupported ---
-for s in issue-close.sh label-remove.sh tick-status.sh backend-sync.sh cve-audit.sh board.sh board-init.sh epic-link.sh release-notes.sh release-report.sh scheduled-workflow.sh awaiting-release.sh; do
+for s in issue-close.sh label-remove.sh tick-status.sh backend-sync.sh cve-audit.sh board.sh board-init.sh epic-link.sh release-report.sh scheduled-workflow.sh awaiting-release.sh; do
   : > "$APCALLS"; out="$(GR bash "$root/scripts/$s" 1 x 2>&1 </dev/null)"; rc=$?
   ok "github-only $s di gitlab: exit 2 + 'tidak tersedia di GitLab', tanpa gh" "$rc|$(grep -c 'tidak tersedia di GitLab' <<<"$out")|$(grep -c '^gh ' "$APCALLS")" '2|1|0'
 done
+
+# --- release-notes.sh --parse-body (murni teks, dipakai gerbang di kedua forge) tetap jalan di gitlab ---
+: > "$APCALLS"; out="$(printf '## Release note\nFixed: x\n' | GR bash "$root/scripts/release-notes.sh" --parse-body 2>&1)"; rc=$?
+ok "release-notes --parse-body di gitlab: tidak diblokir guard (exit 0, tanpa pesan GitLab, tanpa gh)" "$rc|$(grep -c 'tidak tersedia di GitLab' <<<"$out")|$(grep -c '^gh ' "$APCALLS")" '0|0|0'
 
 # --- resume.sh / integrated.sh: konflik Forge: vs remote berhenti exit 2 (bukan jatuh ke github) ---
 fgrepo cfl git@gitlab.example.com:g/p.git github
@@ -108,3 +112,5 @@ out="$(E2R bash "$root/scripts/resume.sh")"; ok "e2e gitlab: setelah merge, sebe
 out="$(E2R bash "$root/scripts/integrated.sh" 90 61)"; rc=$?; ok "e2e gitlab: integrated.sh 90 61 -> exit 0, label integrated" "$rc|$(jq -r '.labels|join(",")' "$FGFIX/glab-P_issues_61.json")" '0|integrated'
 out="$(E2R bash "$root/scripts/resume.sh")"; ok "e2e gitlab: resume tak lagi melihat isu 61 (selesai tanpa langkah manual)" "$(printf '%s' "$out" | awk -F'\t' '$1==61' | wc -l | tr -d ' ')" 0
 ok "e2e gitlab: tak ada panggilan gh sepanjang alur" "$(grep -c '^gh ' "$CALLS_ALL")" 0
+: > "$APCALLS"; out="$(GR bash "$root/scripts/release-notes.sh" 1 x 2>&1 </dev/null)"; rc=$?
+ok "release-notes (mode normal) di gitlab: exit 2 + 'tidak tersedia di GitLab'" "$rc|$(grep -c 'tidak tersedia di GitLab' <<<"$out")" '2|1'
