@@ -1,1 +1,1 @@
-[{"id":1,"username":"dev1","access_level":40},{"id":2,"username":"rep","access_level":20},{"id":3,"username":"dev","access_level":30}]
+[{"id":1,"username":"dev1","access_level":40,"state":"active"},{"id":2,"username":"rep","access_level":20,"state":"active"},{"id":3,"username":"dev","access_level":30,"state":"active"},{"id":5,"username":"blk","access_level":40,"state":"blocked"}]

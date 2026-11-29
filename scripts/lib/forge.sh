@@ -41,6 +41,7 @@ forge_require_github() {
 _forge_lib="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 _fg_arr() { local o; o="$("$@")" || return 1; printf '%s' "$o" | jq -es 'add // [] | if type=="array" then . else error("bukan array") end' 2>/dev/null; }   # paginasi: halaman digabung jadi satu array
 _fg_obj() { local o; o="$("$@")" || return 1; printf '%s' "$o" | jq -e 'type=="object"' >/dev/null 2>&1 && printf '%s' "$o"; }
+_fg_q() { jq -rn --arg v "$1" '$v|@uri'; }   # nilai query ter-encode
 _fg_gl() { local o; o="$(glab api "$@")" || return 1; printf '%s' "$o"; }   # glab api --paginate mencetak tiap halaman berurutan
 _fg_gh() { local o; o="$(gh api "$@")" || return 1; printf '%s' "$o"; }
 forge_repo() {
@@ -68,7 +69,8 @@ forge_pr_view() {   # <n> -> {number,state,headSha,baseRef,headRef,isDraft,body,
   fi
 }
 forge_pr_list() {   # --head <ref> --state <open|all> -> [{number,state,headRef}]
-  local k r p head="" st=open; while [ $# -gt 0 ]; do case "$1" in --head) head="$2" ;; --state) st="$2" ;; esac; shift 2; done
+  local k r p head="" st=open; while [ $# -gt 0 ]; do [ $# -ge 2 ] || return 64; case "$1" in --head) head="$2" ;; --state) st="$2" ;; esac; shift 2; done
+  head="$(_fg_q "$head")" || return 1
   k="$(forge_kind)" || return 1
   if [ "$k" = gitlab ]; then
     p="$(forge_pid)" && [ -n "$p" ] || return 1; [ "$st" = open ] && st=opened
@@ -84,8 +86,8 @@ forge_notes() {   # <n> -> [{body,author,createdAt,trusted}]; gitlab: tepercaya 
     p="$(forge_pid)" && [ -n "$p" ] || return 1
     n="$(_fg_arr _fg_gl --paginate "projects/$p/merge_requests/$1/notes?per_page=100&sort=asc&order_by=created_at")" || return 1
     m="$(_fg_arr _fg_gl --paginate "projects/$p/members/all?per_page=100")" || return 1
-    jq -e --argjson m "$m" '($m | map(select(.access_level >= 30) | .id)) as $ok
-      | [.[] | {body:(.body // ""), author:(.author.username // ""), createdAt:.created_at, trusted:((.system | not) and ((.author.id | IN($ok[])) // false))}]' <<<"$n"
+    jq -e --argjson m "$m" '($m | map(select(.access_level >= 30 and .state == "active") | .id)) as $ok
+      | [.[] | {body:(.body // ""), author:(.author.username // ""), createdAt:.created_at, trusted:((.system == false) and ((.author.id | IN($ok[])) // false))}]' <<<"$n"
   else
     r="$(forge_repo)" && [ -n "$r" ] || return 1
     _fg_arr _fg_gh --paginate "repos/$r/issues/$1/comments?per_page=100" | jq -e '[.[] | {body:(.body // ""), author:(.user.login // ""), createdAt:.created_at,
@@ -103,7 +105,8 @@ forge_issue_view() {   # <n> -> {number,state,body,labels}
   fi
 }
 forge_issue_list() {   # --state open [--label L] -> [{number,labels}]
-  local k r p lb=""; while [ $# -gt 0 ]; do case "$1" in --label) lb="$2" ;; esac; shift 2; done
+  local k r p lb=""; while [ $# -gt 0 ]; do [ $# -ge 2 ] || return 64; case "$1" in --label) lb="$2" ;; esac; shift 2; done
+  lb="$(_fg_q "$lb")" || return 1
   k="$(forge_kind)" || return 1
   if [ "$k" = gitlab ]; then
     p="$(forge_pid)" && [ -n "$p" ] || return 1
@@ -120,7 +123,7 @@ forge_closing_issues() {   # <pr> -> satu nomor isu per baris; gitlab: closes_is
     o="$(_fg_arr _fg_gl --paginate "projects/$p/merge_requests/$1/closes_issues?per_page=100")" || return 1
     o="$(jq -r '.[].iid' <<<"$o")" || return 1
     if [ -z "$o" ]; then d="$(forge_pr_view "$1")" || return 1; d="$(jq -r .body <<<"$d")" || return 1
-      o="$(grep -Ei '(close[sd]?|fix(e[sd])?|resolve[sd]?):? +#[0-9]' <<<"$d" | grep -Eo '#[0-9]+' | tr -d '#' | sort -un || true)"; fi
+      o="$(grep -Eio '(^|[^[:alnum:]_])(close[sd]?|fix(e[sd])?|resolve[sd]?):? +#[0-9]+' <<<"$d" | grep -Eo '[0-9]+$' | sort -un || true)"; fi
     [ -z "$o" ] || echo "$o"
   else
     r="$(forge_repo)" && [ -n "$r" ] || return 1
@@ -162,9 +165,16 @@ forge_ci_status() {   # <pr> -> green|red|pending|none
   case "$(forge_kind)" in github) _fg_ci_github "$1" ;; gitlab) _fg_ci_gitlab "$1" ;; *) return 1 ;; esac
 }
 forge_pr_merge() {   # <pr> <sha>: merge commit biasa, hanya bila head == sha; tanpa squash/auto-merge/"when pipeline succeeds". Gagal -> exit 1, tanpa percobaan longgar.
-  local k p; k="$(forge_kind)" || return 1
+  local k p h mr; k="$(forge_kind)" || return 1
   if [ "$k" = gitlab ]; then
-    if glab mr merge --help 2>&1 | grep -q -- '--sha'; then glab mr merge "$1" --sha "$2" >/dev/null
-    else p="$(forge_pid)" && [ -n "$p" ] && glab api -X PUT "projects/$p/merge_requests/$1/merge" -f "sha=$2" >/dev/null; fi
-  else gh pr merge "$1" --merge --match-head-commit "$2" >/dev/null; fi || { msg forge.merge_failed "$1" "$2" >&2; echo >&2; return 1; }
+    p="$(forge_pid)" && [ -n "$p" ] || return 1
+    h="$(glab mr merge --help 2>&1)"
+    if grep -q -- '--sha' <<<"$h"; then
+      # glab baru bisa menyalakan auto-merge secara bawaan: matikan eksplisit bila flag ada
+      if grep -q -- '--auto-merge' <<<"$h"; then glab mr merge "$1" --sha "$2" --auto-merge=false >/dev/null; else glab mr merge "$1" --sha "$2" >/dev/null; fi
+    else glab api -X PUT "projects/$p/merge_requests/$1/merge" -f "sha=$2" >/dev/null; fi || { msg forge.merge_failed "$1" "$2" >&2; echo >&2; return 1; }
+    # rc 0 belum bukti merge (bisa hanya antre "merge when pipeline succeeds"): baca ulang, wajib merged dan sha == pin
+    mr="$(_fg_obj _fg_gl "projects/$p/merge_requests/$1")" && jq -e --arg s "$2" '.state == "merged" and .sha == $s' <<<"$mr" >/dev/null 2>&1 \
+      || { msg forge.merge_failed "$1" "$2" >&2; echo >&2; return 1; }
+  else gh pr merge "$1" --merge --match-head-commit "$2" >/dev/null || { msg forge.merge_failed "$1" "$2" >&2; echo >&2; return 1; }; fi
 }

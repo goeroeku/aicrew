@@ -9,7 +9,7 @@ for t in glab gh; do
 t="$(basename "$0")"; pre=P; [ "$t" = gh ] && pre=R
 [ "$t $1 $2" = "glab auth status" ] && exit "${GLAB_AUTH:-0}"
 echo "$t $*" >> "$CALLS_ALL"
-[ "$t $1 $2" = "glab mr merge" ] && { case " $* " in *" --help "*) [ "${GLAB_SHA_FLAG:-0}" = 1 ] && echo "      --sha string   merge only if head matches" || echo "      --squash"; exit 0 ;; esac; exit "${MERGE_RC:-0}"; }
+[ "$t $1 $2" = "glab mr merge" ] && { case " $* " in *" --help "*) [ "${GLAB_SHA_FLAG:-0}" = 1 ] && echo "      --sha string   merge only if head matches; --auto-merge  Set auto-merge" || echo "      --squash"; exit 0 ;; esac; exit "${MERGE_RC:-0}"; }
 [ "$t $1 $2 $3" = "glab api -X PUT" ] && { echo "$4" >> "$CALLS"; [ "${MERGE_RC:-0}" = 0 ] && echo '{}'; exit "${MERGE_RC:-0}"; }
 [ "$t $1 $2" = "gh pr merge" ] && exit "${MERGE_RC:-0}"
 [ "$t $1" = "gh pr" ] && { cat "$FGFIX/gh-closing.txt"; exit 0; }
@@ -130,15 +130,44 @@ ok "forge: require_github gitlab + stderr ikut -> tetap exit 2" "$rc|$(grep -c '
 # --- Task 3: forge_pr_merge <pr> <sha> ---
 mg() { : > "$CALLS_ALL"; : > "$CALLS"; "$@"; }
 SHA="$(printf 'c%.0s' $(seq 40))"
+jq -nc --arg s "$SHA" '{iid:31,state:"merged",sha:$s,target_branch:"main",source_branch:"b",draft:false,description:"",labels:[],source_project_id:5,target_project_id:5}' > "$FGFIX/glab-P_merge_requests_31.json"
 out="$(mg GH forge_pr_merge 5 "$SHA" 2>&1)"; rc=$?
 ok "forge: github merge -> gh pr merge --merge --match-head-commit" "$rc|$(grep -c "^gh pr merge 5 --merge --match-head-commit $SHA\$" "$CALLS_ALL")|$(grep -ciE 'squash|auto' "$CALLS_ALL")" '0|1|0'
 out="$(MERGE_RC=1 mg GH forge_pr_merge 5 "$SHA" 2>&1)"; rc=$?
 ok "forge: github merge gagal -> exit 1 + pesan, satu panggilan" "$rc|$(grep -c 'gagal' <<<"$out")|$(grep -c '^gh pr merge' "$CALLS_ALL")" '1|1|1'
-out="$(GLAB_SHA_FLAG=1 mg GL forge_pr_merge 7 "$SHA" 2>&1)"; rc=$?
-ok "forge: gitlab merge pakai --sha bila ada di help" "$rc|$(grep -c "^glab mr merge 7 --sha $SHA\$" "$CALLS_ALL")|$(grep -c '^glab api' "$CALLS_ALL")|$(grep -ciE 'squash|auto|when' "$CALLS_ALL")" '0|1|0|0'
-out="$(GLAB_SHA_FLAG=0 mg GL forge_pr_merge 7 "$SHA" 2>&1)"; rc=$?
-ok "forge: gitlab merge tanpa --sha di help -> API PUT dengan sha" "$rc|$(grep -c "^glab api -X PUT projects/aic-lab%2Fsub%2Faccentra/merge_requests/7/merge -f sha=$SHA\$" "$CALLS_ALL")|$(grep -c '^glab mr merge 7' "$CALLS_ALL")|$(grep -ciE 'squash|auto|when' "$CALLS_ALL")" '0|1|0|0'
-out="$(MERGE_RC=1 GLAB_SHA_FLAG=0 mg GL forge_pr_merge 7 "$SHA" 2>&1)"; rc=$?
+out="$(GLAB_SHA_FLAG=1 mg GL forge_pr_merge 31 "$SHA" 2>&1)"; rc=$?
+ok "forge: gitlab merge pakai --sha bila ada di help" "$rc|$(grep -c "^glab mr merge 31 --sha $SHA --auto-merge=false\$" "$CALLS_ALL")|$(grep -c '^glab api -X' "$CALLS_ALL")|$(grep -ciE 'squash|auto-merge=true|when' "$CALLS_ALL")" '0|1|0|0'
+out="$(GLAB_SHA_FLAG=0 mg GL forge_pr_merge 31 "$SHA" 2>&1)"; rc=$?
+ok "forge: gitlab merge tanpa --sha di help -> API PUT dengan sha" "$rc|$(grep -c "^glab api -X PUT projects/aic-lab%2Fsub%2Faccentra/merge_requests/31/merge -f sha=$SHA\$" "$CALLS_ALL")|$(grep -c '^glab mr merge 31' "$CALLS_ALL")|$(grep -ciE 'squash|auto|when' "$CALLS_ALL")" '0|1|0|0'
+out="$(MERGE_RC=1 GLAB_SHA_FLAG=0 mg GL forge_pr_merge 31 "$SHA" 2>&1)"; rc=$?
 ok "forge: gitlab merge API gagal (409 sha beda) -> exit 1, tanpa panggilan kedua" "$rc|$(grep -c 'gagal' <<<"$out")|$(grep -c '^glab' "$CALLS_ALL")" '1|1|2'
-out="$(MERGE_RC=1 GLAB_SHA_FLAG=1 mg GL forge_pr_merge 7 "$SHA" 2>&1)"; rc=$?
+out="$(MERGE_RC=1 GLAB_SHA_FLAG=1 mg GL forge_pr_merge 31 "$SHA" 2>&1)"; rc=$?
 ok "forge: gitlab merge --sha gagal -> exit 1, tak ada cadangan longgar" "$rc|$(grep -c '^glab api' "$CALLS_ALL")" '1|0'
+
+# I1: rc 0 dari glab belum bukti merge; baca ulang MR: wajib merged dan sha == pin
+mrs() { jq -nc --arg st "$2" --arg s "$3" --argjson n "$1" '{iid:$n,state:$st,sha:$s,target_branch:"main",source_branch:"b",draft:false,description:"",labels:[],source_project_id:5,target_project_id:5}' > "$FGFIX/glab-P_merge_requests_$1.json"; }
+mrs 32 opened "$SHA"; mrs 33 merged "$B40"
+for f in 0 1; do
+  ok "forge: gitlab merge rc 0 tapi MR masih opened (antre) -> exit 1 (sha-flag=$f)" "$(GLAB_SHA_FLAG=$f GL forge_pr_merge 32 "$SHA" >/dev/null 2>&1; echo $?)" 1
+  ok "forge: gitlab merge rc 0 tapi merged dengan sha lain -> exit 1 (sha-flag=$f)" "$(GLAB_SHA_FLAG=$f GL forge_pr_merge 33 "$SHA" >/dev/null 2>&1; echo $?)" 1
+  ok "forge: gitlab merge merged dengan sha pin -> exit 0 (sha-flag=$f)" "$(GLAB_SHA_FLAG=$f GL forge_pr_merge 31 "$SHA" >/dev/null 2>&1; echo $?)" 0
+done
+# I2: kata kunci dengan batas kata, nomor terikat kata kunci
+gcl() { jq -nc --argjson n "$1" --arg d "$2" '{iid:$n,state:"opened",sha:"x",target_branch:"main",source_branch:"b",draft:false,description:$d,labels:[],source_project_id:5,target_project_id:5}' > "$FGFIX/glab-P_merge_requests_$1.json"; echo '[]' > "$FGFIX/glab-P_merge_requests_$1_closes_issues.json"; }
+gcl 51 "prefix #3, disclosed #5"; ok "forge: closing cadangan tanpa kata kunci sungguhan (prefix/disclosed) -> kosong" "$(GL forge_closing_issues 51)" ""
+gcl 52 "Closes #1, see #99"; ok "forge: closing cadangan hanya nomor terikat kata kunci" "$(GL forge_closing_issues 52)" 1
+gcl 53 "x
+fixes #7 and Resolved: #8"; ok "forge: closing cadangan multi baris" "$(GL forge_closing_issues 53 | tr '\n' ' ')" '7 8 '
+# minor: system hilang/null = tak tepercaya; anggota non-active; >100 anggota; argumen ganjil; encoding query
+jq -nc '[{id:3,body:"a",author:{id:3,username:"dev"},created_at:"t"},{id:3,body:"b",author:{id:3,username:"dev"},created_at:"t",system:null},{id:5,body:"c",author:{id:5,username:"blk"},created_at:"t",system:false}]' > "$FGFIX/glab-P_merge_requests_12_notes.json"
+ok "forge: notes tanpa/null system dan anggota non-active -> tak tepercaya" "$(GL forge_notes 12 | jq -c '[.[].trusted]')" '[false,false,false]'
+cp "$FGFIX/glab-P_members_all.json" "$FG/mem.bak"
+jq -nc '[range(1;101)|{id:(.+1000),username:"m\(.)",access_level:20,state:"active"}]' > "$FGFIX/glab-P_members_all.json"
+jq -nc '[range(101;151)|{id:(.+1000),username:"m\(.)",access_level:30,state:"active"}]' > "$FGFIX/glab-P_members_all-p2.json"
+jq -nc '[{id:1140,body:"x",author:{id:1140,username:"m140"},created_at:"t",system:false}]' > "$FGFIX/glab-P_merge_requests_13_notes.json"
+ok "forge: anggota di halaman 2 (>100) tetap terbaca" "$(GL forge_notes 13 | jq -c '[.[].trusted]')" '[true]'
+cp "$FG/mem.bak" "$FGFIX/glab-P_members_all.json"; rm -f "$FGFIX/glab-P_members_all-p2.json"
+ok "forge: pr_list argumen ganjil -> 64" "$(GL forge_pr_list --head >/dev/null 2>&1; echo $?)" 64
+ok "forge: issue_list argumen ganjil -> 64" "$(GL forge_issue_list --label >/dev/null 2>&1; echo $?)" 64
+: > "$CALLS"; GL forge_pr_list --head 'a b&c' --state open >/dev/null; GL forge_issue_list --state open --label 'x y&z' >/dev/null
+ok "forge: nilai query ter-encode" "$(grep -c 'source_branch=a%20b%26c' "$CALLS")|$(grep -c 'labels=x%20y%26z' "$CALLS")" '1|1'
