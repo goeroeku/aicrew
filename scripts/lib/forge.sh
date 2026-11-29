@@ -178,3 +178,54 @@ forge_pr_merge() {   # <pr> <sha>: merge commit biasa, hanya bila head == sha; t
       || { msg forge.merge_failed "$1" "$2" >&2; echo >&2; return 1; }
   else gh pr merge "$1" --merge --match-head-commit "$2" >/dev/null || { msg forge.merge_failed "$1" "$2" >&2; echo >&2; return 1; }; fi
 }
+
+# ===== Task 6 (#189): tulis label/komentar, cabang bawaan, snapshot isu/PR untuk autopilot/resume/integrated (blok sendiri agar mudah digabung) =====
+_fg_enc() { jq -rn --arg v "$1" '$v|@uri'; }
+forge_label_add() {   # <isu> <label>: gitlab membuat label proyek bila belum ada (GET lalu POST), lalu add_labels; github = REST yang sama seperti integrated.sh dulu
+  local k r p
+  case "$(forge_kind)" in
+    gitlab) p="$(forge_pid)" && [ -n "$p" ] || return 1
+      _fg_gl "projects/$p/labels/$(_fg_enc "$2")" >/dev/null 2>&1 || glab api -X POST "projects/$p/labels" -f "name=$2" -f "color=#428BCA" >/dev/null 2>&1 || true   # sudah ada/race = tak apa; PUT di bawah penentunya
+      glab api -X PUT "projects/$p/issues/$1" -f "add_labels=$2" >/dev/null ;;
+    github) r="$(forge_repo)" && [ -n "$r" ] || return 1; gh api -X POST "repos/$r/issues/$1/labels" -f "labels[]=$2" >/dev/null ;;
+    *) return 1 ;;
+  esac
+}
+forge_label_remove() {   # <isu> <label>: label yang tak terpasang bukan galat berarti (pemanggil memverifikasi dengan baca ulang)
+  local r p
+  case "$(forge_kind)" in
+    gitlab) p="$(forge_pid)" && [ -n "$p" ] || return 1; glab api -X PUT "projects/$p/issues/$1" -f "remove_labels=$2" >/dev/null ;;
+    github) r="$(forge_repo)" && [ -n "$r" ] || return 1; gh api -X DELETE "repos/$r/issues/$1/labels/$(_fg_enc "$2")" >/dev/null ;;
+    *) return 1 ;;
+  esac
+}
+forge_issue_comment() {   # <n> <teks>
+  local r p
+  case "$(forge_kind)" in
+    gitlab) p="$(forge_pid)" && [ -n "$p" ] || return 1; glab api -X POST "projects/$p/issues/$1/notes" -f "body=$2" >/dev/null ;;
+    github) r="$(forge_repo)" && [ -n "$r" ] || return 1; gh api -X POST "repos/$r/issues/$1/comments" -f "body=$2" >/dev/null ;;
+    *) return 1 ;;
+  esac
+}
+forge_default_branch() {
+  local r p
+  case "$(forge_kind)" in
+    gitlab) p="$(forge_pid)" && [ -n "$p" ] || return 1; _fg_obj _fg_gl "projects/$p" | jq -er '.default_branch // empty' ;;
+    github) r="$(forge_repo)" && [ -n "$r" ] || return 1; _fg_obj _fg_gh "repos/$r" | jq -er '.default_branch // empty' ;;
+    *) return 1 ;;
+  esac
+}
+# Snapshot berbentuk keluaran `gh issue list/pr list --json` (labels = [{name}], state huruf besar) supaya autopilot/resume memakai jq yang sama.
+# Hanya gitlab (github tetap lewat ghx_* dengan tingkat kuotanya); github -> exit 1. <open|all>; seluruh halaman dibaca (tanpa batas jumlah).
+forge_issues_snapshot() {
+  local p st=opened; [ "$(forge_kind)" = gitlab ] || return 1; [ "${1:-open}" = all ] && st=all
+  p="$(forge_pid)" && [ -n "$p" ] || return 1
+  _fg_arr _fg_gl --paginate "projects/$p/issues?per_page=100&state=$st" | jq -e '[.[] | {number:.iid, state:(if .state=="opened" then "OPEN" else "CLOSED" end), labels:[(.labels // [])[] | {name:.}], body:(.description // "")}]'
+}
+forge_prs_snapshot() {
+  local p st=opened; [ "$(forge_kind)" = gitlab ] || return 1; [ "${1:-open}" = all ] && st=all
+  p="$(forge_pid)" && [ -n "$p" ] || return 1
+  _fg_arr _fg_gl --paginate "projects/$p/merge_requests?per_page=100&state=$st" | jq -e '[.[] | {number:.iid, state:(if .state=="merged" then "MERGED" elif .state=="closed" then "CLOSED" else "OPEN" end),
+    mergedAt:.merged_at, headRefOid:.sha, headRefName:.source_branch, baseRefName:.target_branch, isDraft:(.draft // false), isCrossRepository:(.source_project_id != .target_project_id),
+    labels:[(.labels // [])[] | {name:.}], body:(.description // "")}]'
+}

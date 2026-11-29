@@ -456,6 +456,8 @@ msg_en() {
     resume.issues_repo_unknown) printf 'issues could not be read (GraphQL failed and repository could not be determined)' ;;
     resume.issues_unreadable) printf 'issues could not be read (GraphQL and REST failed)' ;;
     resume.prs_unreadable) printf 'PRs could not be read (REST failed)' ;;
+    resume.forge_issues_unreadable) printf 'issues could not be read (glab failed)' ;;
+    resume.forge_prs_unreadable) printf 'MRs could not be read (glab failed)' ;;
     wtissue.usage) printf 'usage: worktree-for-issue.sh <issue-number> [--ensure <path> <base>]' ;;
     wtissue.usage_ensure) printf 'usage: ... --ensure <path> <base>' ;;
     wtissue.unsafe_work) printf 'worktree-for-issue: issue-%s has %s work in %s (%s); continue there, do not create a new worktree beside it' "$@" ;;

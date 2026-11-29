@@ -3741,5 +3741,6 @@ for l in en id; do
 done
 
 . "$root/tests/forge.sh"
+. "$root/tests/forge-autopilot.sh"
 
 [ "$fails" = 0 ] && echo "SEMUA LULUS" || { echo "$fails GAGAL"; exit 1; }

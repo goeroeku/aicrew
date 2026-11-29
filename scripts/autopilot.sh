@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # aicrew autopilot: jalankan orkestrator berulang (sesi baru tiap putaran) sampai selesai, buntu, atau menunggu owner.
 # Tahan limit token/mingguan: bila putaran berakhir karena limit, tidur lalu coba lagi. State ada di GitHub dan .aicrew/,
-# jadi putaran baru melanjutkan (skill orchestrate: bagian Resume). Jalankan dari akar repo project. GitHub/gh saja.
+# jadi putaran baru melanjutkan (skill orchestrate: bagian Resume). Jalankan dari akar repo project. GitHub (gh) atau GitLab (glab, lewat lib/forge.sh, #189).
 #   autopilot.sh [--sleep DETIK=1800] [--max-rounds N=500] [--stuck N=3] [--retry-stuck] [--max-total ITERASI] [--reset-total] [--idle-limit DETIK=1800] [--round-timeout DETIK=0] [--wait DETIK=600] [--wait-max DETIK=604800] [--prompt TEKS]
 #   (slash command plugin tidak tersedia di mode -p; prompt bawaan meminta pemakaian skill lewat Skill tool)
 # Lingkungan: AICREW_CLAUDE (default claude), AICREW_PLUGIN_DIR (default: akar plugin ini; sesi -p tidak mewarisi plugin dari --plugin-dir sesi lain), AICREW_CLAUDE_ARGS (mis. --permission-mode ... --max-budget-usd ...),
@@ -66,12 +66,21 @@ round_summary() { local pr m o t l; t="$(cat "$d/total" 2>/dev/null || echo 0)";
 # semua issue terbuka hanya menunggu manusia: needs-principal, atau punya PR terbuka (cabang issue-N, konvensi yang sama dengan resume.sh)
 has_open_pr() { ghx_has_open_pr "issue-$1"; }
 is_principal() { jq -e --argjson n "$2" '.[]|select(.number==$n)|.labels|map(.name|ascii_downcase)|(index("needs-principal") or index("blocked") or index("owner-hold"))' <<<"$1" >/dev/null 2>&1; }   # blocked and owner-hold wait on a human like needs-principal
-. "$here/ghx.sh"; . "$here/lib/ci-infra.sh"
+. "$here/ghx.sh"; . "$here/lib/ci-infra.sh"; . "$here/lib/forge.sh"
 # open issue PR whose CI cannot start (infrastructure, #80): a round cannot fix it, so treat as waiting for the owner. Any error = not blocked (fail-closed).
 ci_infra_blocked() { local repo prs pn sha
   repo="$(ghx_repo 2>/dev/null)" && [ -n "$repo" ] && prs="$(ghx_prs open 100 number,state,mergedAt,headRefOid,headRefName,baseRefName,isDraft,isCrossRepository,labels,body 2>/dev/null)" || return 1
   while IFS=$'\t' read -r pn sha; do [ -n "$pn" ] && ci_infra_line "$repo" "$sha" >/dev/null && return 0; done < <(jq -r '.[]?|select(.isDraft==false and .isCrossRepository==false and (.headRefName|test("^issue-[0-9]+$")))|"\(.number)\t\(.headRefOid)"' <<<"$prs" 2>/dev/null)
   return 1; }
+# GitLab (#189): isu/MR dibaca lewat forge (REST glab; tingkat kuota GraphQL/REST ghx tak berlaku). Bentuk data sama dengan keluaran ghx_*; `Quota mode: local` tetap menang. Github: jalur ghx_* tak berubah.
+fk="$(forge_kind 2>/dev/null)"; case $? in 0) ;; 3) forge_kind >/dev/null; exit 2 ;; *) fk=github ;; esac   # konflik Forge:/remote = berhenti; tak terdeteksi (tanpa remote) = github seperti dulu
+if [ "$fk" = gitlab ] && ! ghx_local; then
+  ghx_issues() { forge_issues_snapshot "$1"; }   # <open|all> - <batas> <kolom>: batas/kolom diabaikan (seluruh halaman, bentuk gh)
+  ghx_prs() { forge_prs_snapshot "$1"; }
+  ghx_has_open_pr() { forge_pr_list --head "$1" --state open | jq -e '[.[]|select(.state=="OPEN")]|length >= 1' >/dev/null; }
+  ghx_probe_floor() { :; }; ghx_tier() { echo graphql; }   # tak ada penurunan tingkat di gitlab
+  ci_infra_blocked() { return 1; }   # ponytail: klasifikasi infra CI memakai check-runs github; di gitlab dianggap tidak terblokir (tambah dari pipeline MR bila perlu)
+fi
 . "$here/lib/blockers.sh"; . "$here/lib/board-ref.sh"   # unsat_blockers, board_ref
 # ringkasan tindakan owner (#57): .aicrew/owner-actions.md ditulis saat mulai menunggu owner; mencetak "; tindakan owner: <path> (<N> item)" untuk ditempel ke catatan/notifikasi. Tak pernah gagal.
 owner_actions() { local r; r="$(bash "$here/owner-actions.sh" "$d" 2>/dev/null)" && [ -n "$r" ] && printf '%s' "$(msg autopilot.owner_actions_suffix "$r")"; return 0; }
@@ -80,6 +89,7 @@ owner_actions() { local r; r="$(bash "$here/owner-actions.sh" "$d" 2>/dev/null)"
 board_sync() {
   [ "${AICREW_BOARD_SYNC:-1}" != 0 ] || return 0
   ghx_local && return 0   # Quota mode: local: tanpa papan GitHub
+  [ "$fk" != gitlab ] || return 0   # papan = GitHub Project; di gitlab no-op
   local o nm b="${AICREW_BOARD_SH:-$here/board.sh}" out
   read -r o nm < <(bash "$here/workflow.sh" 2>/dev/null | board_ref) || true; [ -n "${nm:-}" ] || return 0
   bash "$b" "$o" "$nm" --sync >/dev/null 2>&1 || printf '%s %s\n' "$(date '+%F %T')" "$(msg autopilot.board_sync_failed)" | tee -a "$d/autopilot.log"
