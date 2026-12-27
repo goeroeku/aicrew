@@ -72,6 +72,7 @@ msg_en() {
     gate.owner_decision_eval_failed) printf 'owner decisions could not be evaluated' ;;
     gate.owner_decision_pending) printf 'unacknowledged owner decision after latest verdict for head: %s; apply it, then have the PR author comment '\''Decision applied: <summary>'\'' (and get a new verdict if head changes)' "$@" ;;
     gate.diff_unreadable) printf 'PR #%s diff could not be read (REST)' "$@" ;;
+    gate.diff_local) printf 'PR #%s diff is over the GitHub limit of 300 files: read from local git %s...%s instead' "$@" ;;
     gate.baseline_secret) printf 'baseline-scan found a secret in the diff; fix it, or add an owner waiver (rahasia) for the PR head' ;;
     gate.cve_repo_unknown) printf 'cve: repository could not be determined' ;;
     gate.cve_files_unreadable) printf 'cve: PR #%s file list could not be read (REST)' "$@" ;;

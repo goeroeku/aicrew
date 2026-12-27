@@ -31,8 +31,8 @@ case "$*" in
   *"contents/docs/WORKFLOW.md"*) [ -n "${WF_FAIL:-}" ] && exit 1; printf '%s\n' "${WFTEXT:-}" ;;
   "api repos/o/r") echo '{"default_branch":"main"}' ;;
   "repo view"*) echo o/r ;;
-  *v3.diff*) [ -n "${DIFFFAIL:-}" ] && exit 1; printf '%s\n' "${DIFF:-}" ;;
-  "api repos/o/r/pulls/"*) [ -n "${PRFAIL:-}" ] && exit 1; jq -n --arg pra "${PRAUTHOR:-aic}" --arg pat "${PR_AT:-2025-12-31T00:00:00Z}" --arg base "${BASE:-}" --arg body "${BODY:-}" --arg head "${HEAD:-abc1234567}" --arg prl "${PRL:-}" --arg st "${PRSTATE:-open}" --arg mc "${MERGECOMMIT:-}" '{user:{login:$pra},created_at:$pat,state:$st,base:{ref:$base},head:{sha:$head},body:$body,merged_at:(if $mc=="" then null else "2026-01-01T00:00:00Z" end),merge_commit_sha:(if $mc=="" then null else $mc end),labels:($prl|split("\n")|map(select(.!=""))|map({name:.}))}' ;;
+  *v3.diff*) [ -n "${DIFFFAIL:-}" ] && exit 1; [ -n "${DIFFBIG:-}" ] && { echo 'gh: Sorry, the diff exceeded the maximum number of files (300). (HTTP 406)' >&2; exit 1; }; printf '%s\n' "${DIFF:-}" ;;
+  "api repos/o/r/pulls/"*) [ -n "${PRFAIL:-}" ] && exit 1; jq -n --arg pra "${PRAUTHOR:-aic}" --arg pat "${PR_AT:-2025-12-31T00:00:00Z}" --arg bsha "${BASESHA:-}" --arg base "${BASE:-}" --arg body "${BODY:-}" --arg head "${HEAD:-abc1234567}" --arg prl "${PRL:-}" --arg st "${PRSTATE:-open}" --arg mc "${MERGECOMMIT:-}" '{user:{login:$pra},created_at:$pat,state:$st,base:{ref:$base,sha:$bsha},head:{sha:$head},body:$body,merged_at:(if $mc=="" then null else "2026-01-01T00:00:00Z" end),merge_commit_sha:(if $mc=="" then null else $mc end),labels:($prl|split("\n")|map(select(.!=""))|map({name:.}))}' ;;
   "api repos/o/r/issues/9/comments"*) [ -n "${COMMFAIL:-}" ] && exit 1; jq -nc --arg a "${COMM:-}" --arg b "${COMM2:-}" --arg x "${ASSOC-OWNER}" --arg y "${ASSOC2-OWNER}" --arg ta "${COMM_AT:-2026-01-01T00:00:00Z}" --arg tb "${COMM2_AT:-2026-01-01T00:00:00Z}" --arg la "${COMM_LOGIN:-aic}" --arg lb "${COMM2_LOGIN:-aic}" '[{body:$a,authorAssociation:($x|if startswith("[") then fromjson else . end),created_at:$ta,login:$la,url:"u1"},{body:$b,authorAssociation:$y,created_at:$tb,login:$lb,url:"u2"}]|map(select(.body!=""))|map(if .authorAssociation=="-" then del(.authorAssociation) else . end)|.[]' ;;
   "api repos/o/r/issues/"*"/comments"*) [ -n "${ICOMM_FAIL:-}" ] && exit 1; if [ -n "${ICOMM:-}" ]; then jq -nc --arg a "$ICOMM" --arg x "${ICOMM_ASSOC-OWNER}" --arg t "${ICOMM_AT:-2026-01-02T00:00:00Z}" --arg u "${ICOMM_UPD:-}" '{body:$a,authorAssociation:$x,created_at:$t,updated_at:(if $u=="" then $t else $u end),login:"aic",url:"iu"}'; fi ;;
   *"issues/"*"/timeline"*) [ -n "${TLFAIL:-}" ] && exit 1; for e in ${TIMELINE:-}; do echo "$e"; done ;;
@@ -108,6 +108,17 @@ g DIFF="$(D app.go '+k = "AKI''AABCDEFGHIJKLMNOP"')"; ok "merge: rahasia di diff
 g DIFF="$(D app.go '+k = "AKI''AABCDEFGHIJKLMNOP"')" COMM="Pengecualian disetujui owner (rahasia): fixture (Commit: abc1234)"; ok "merge: rahasia dengan waiver untuk head -> exit 0" $? 0
 g DIFF="$(D app.go '+k = "AKI''AABCDEFGHIJKLMNOP"')" COMM="Pengecualian disetujui owner (rahasia): fixture (Commit: def4567)"; ok "merge: rahasia dengan waiver commit lama -> exit 1" $? 1
 g DIFFFAIL=1; ok "merge: gh pr diff gagal -> exit 1 (fail-closed)" $? 1
+# diff di atas 300 berkas: GitHub menolak, gerbang membaca diff tiga-titik yang sama dari git lokal, terkunci pada SHA PR
+lr="$tmp/bigdiff"; git init -q "$lr"; (cd "$lr" && echo a > a.txt && git add a.txt && git commit -qm base)
+lb="$(git -C "$lr" rev-parse HEAD)"
+(cd "$lr" && git checkout -qb clean && echo halo > b.txt && git add b.txt && git commit -qm clean); lc="$(git -C "$lr" rev-parse HEAD)"
+(cd "$lr" && git checkout -qb dirty "$lb" && printf 'k = "%s"\n' "AKI""AABCDEFGHIJKLMNOP" > c.go && git add c.go && git commit -qm dirty); ld="$(git -C "$lr" rev-parse HEAD)"
+gl() { (cd "$lr" && env BASE=integrasi BODY="Closes #1" DIFFBIG=1 BASESHA="$lb" "$@" PATH="$P" bash "$root/scripts/pr-merge-check.sh" 9 integrasi >/dev/null 2>&1); }
+gl HEAD="$lc"; ok "merge: diff >300 berkas, diff lokal bersih -> exit 0" $? 0
+gl HEAD="$ld"; ok "merge: diff >300 berkas, rahasia di diff lokal -> exit 1" $? 1
+gl HEAD=0123456789abcdef0123456789abcdef01234567; ok "merge: diff >300 berkas, head tak ada di lokal -> exit 1" $? 1
+gl HEAD="$lc" BASESHA=; ok "merge: diff >300 berkas, base.sha kosong -> exit 1" $? 1
+(cd "$lr" && env BASE=integrasi BODY="Closes #1" DIFFBIG=1 BASESHA="$lb" HEAD="$lc" PATH="$P" bash "$root/scripts/pr-merge-check.sh" 9 integrasi 2>&1) | grep -q 'git lokal'; ok "merge: diff >300 berkas, sumber diff lokal disebut" $? 0
 g DIFF="$(D scripts/a.sh '+sync || true')"; ok "merge: hanya peringatan -> exit 0" $? 0
 
 # 2f. perbaikan hasil review menyeluruh

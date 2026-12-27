@@ -72,6 +72,7 @@ msg_id() {
     gate.owner_decision_eval_failed) printf 'keputusan owner tak dapat dievaluasi' ;;
     gate.owner_decision_pending) printf 'keputusan owner setelah vonis terakhir untuk head belum diakui: %s; terapkan, lalu penulis PR menulis komentar '\''Decision applied: <ringkasan>'\'' (dan vonis baru bila head berubah)' "$@" ;;
     gate.diff_unreadable) printf 'diff PR #%s tak terbaca (REST)' "$@" ;;
+    gate.diff_local) printf 'diff PR #%s melebihi batas GitHub 300 berkas: dibaca dari git lokal %s...%s' "$@" ;;
     gate.baseline_secret) printf 'baseline-scan menemukan rahasia pada diff; perbaiki, atau waiver owner (rahasia) untuk head PR' ;;
     gate.cve_repo_unknown) printf 'cve: repo tak dapat ditentukan' ;;
     gate.cve_files_unreadable) printf 'cve: daftar berkas PR #%s tak terbaca (REST)' "$@" ;;
