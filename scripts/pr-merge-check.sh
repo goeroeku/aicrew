@@ -296,7 +296,21 @@ else
     [ -z "$pend" ] || fail "$(msg gate.owner_decision_pending "$pend")"
   fi
   # baseline: rahasia memblokir (kecuali waiver owner untuk head), sisanya hanya peringatan; diff tak terbaca = tolak
-  if [ "$fk" = github ]; then diff="$(gh api -H 'Accept: application/vnd.github.v3.diff' "repos/$cr/pulls/$pr")" || fail "$(msg gate.diff_unreadable "$pr")"
+  if [ "$fk" = github ]; then
+    de="$(mktemp)"
+    if ! diff="$(gh api -H 'Accept: application/vnd.github.v3.diff' "repos/$cr/pulls/$pr" 2>"$de")"; then
+      # GitHub refuses PR diffs over 300 files (HTTP 406). Only that refusal falls back to the same three-dot diff from
+      # local git, pinned to the PR's base and head SHAs (content-addressed, so the clone's remote does not matter).
+      # Renames are off, so a renamed file counts as fully added: stricter than GitHub's view, never looser.
+      grep -q 'exceeded the maximum number of files' "$de" || { rm -f "$de"; fail "$(msg gate.diff_unreadable "$pr")"; }
+      bsha="$(jq -r '.base.sha // empty' <<<"$prj")"
+      [ -n "$bsha" ] || { rm -f "$de"; fail "$(msg gate.diff_unreadable "$pr")"; }
+      git fetch -q origin "$bsha" "$head" >/dev/null 2>&1 || true
+      git cat-file -e "$head^{commit}" 2>/dev/null && git cat-file -e "$bsha^{commit}" 2>/dev/null || { rm -f "$de"; fail "$(msg gate.diff_unreadable "$pr")"; }
+      diff="$(git -c core.quotepath=off --no-pager diff --no-color --no-ext-diff --no-textconv --no-renames "$bsha...$head")" || { rm -f "$de"; fail "$(msg gate.diff_unreadable "$pr")"; }
+      echo "$(msg gate.diff_local "$pr" "${bsha:0:12}" "${head:0:12}")"
+    fi
+    rm -f "$de"
   else diff="$(forge_pr_diff "$pr" "$head")" || fail "$(msg gate.diff_unreadable "$pr")"; fi
   bf="$(mktemp)"; trap 'rm -f "$bf"' EXIT; printf '%s\n' "$body" > "$bf"
   grep -qix needs-perf <<<"$labels" && perfl=1 || perfl=0

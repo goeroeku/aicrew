@@ -4,6 +4,15 @@ All notable changes to aiCrew are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Entries before 0.11.0 were reconstructed from tags, merged pull requests and commit history.
 
+## [Unreleased]
+
+### Fixed
+
+- Merge gate: a GitHub pull request whose diff is over 300 files (GitHub answers HTTP 406) is no longer unmergeable.
+  Only that refusal falls back to the same three-dot diff read from local git, pinned to the pull request's base and head
+  SHAs, with renames off; the baseline scan is unchanged. Any other diff error, a missing base SHA, or a SHA absent locally
+  still fails closed.
+
 ## [1.7.0] - 2026-11-29
 
 ### Added
